@@ -23,11 +23,26 @@ pub(all) suberror OtpError {
 ///|
 /// Hash algorithm used to derive the HMAC digest.
 ///
-/// Only SHA-1 is implemented so far; the enum exists so call sites do not have
-/// to change when SHA-256 / SHA-512 land.
+/// Adding a variant widens `Algorithm` but does not break existing callers:
+/// this is the only `match` on it in the whole module.
 #derive(Eq, Debug)
 pub(all) enum Algorithm {
   Sha1
+  Sha256
+  Sha512
+}
+
+///|
+/// HMAC the 8-byte counter with the digest selected by `algorithm`.
+///
+/// `dynamic_truncate` only looks at the last byte's low nibble, so the digest
+/// length (20 / 32 / 64 bytes) needs no special handling here.
+fn hmac_with(algorithm : Algorithm, secret : Bytes, message : Bytes) -> Bytes {
+  match algorithm {
+    Sha1 => @hmac.hmac_sha1(secret, message)
+    Sha256 => @hmac.hmac_sha256(secret, message)
+    Sha512 => @hmac.hmac_sha512(secret, message)
+  }
 }
 
 ///|
@@ -113,7 +128,7 @@ pub fn hotp(
     let byte = ((counter.reinterpret_as_uint64() >> shift) & 0xFFUL).to_byte()
     message = message + Bytes::from_array([byte])
   }
-  let digest = @hmac.hmac_sha1(secret, message)
+  let digest = hmac_with(config.algorithm, secret, message)
   let truncated = dynamic_truncate(digest)
   let code = truncated.reinterpret_as_int().to_int64() %
     digit_modulus(config.digits)

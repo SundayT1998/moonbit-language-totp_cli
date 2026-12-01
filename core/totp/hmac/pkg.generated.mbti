@@ -4,6 +4,10 @@ package "SundayT1998/mpeek/core/totp/hmac"
 // Values
 pub fn hmac_sha1(Bytes, Bytes) -> Bytes
 
+pub fn hmac_sha256(Bytes, Bytes) -> Bytes
+
+pub fn hmac_sha512(Bytes, Bytes) -> Bytes
+
 // Errors
 
 // Types and methods

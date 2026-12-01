@@ -51,7 +51,7 @@
 core/totp/            库根目录（不是独立 moon.mod，归属 mpeek 模块）
 - sha1/               SHA-1 压缩函数与一次摘要，无依赖
 - sha256/             SHA-256 / SHA-512（M5），无依赖
-- hmac/               RFC 2104 HMAC，当前特化到 SHA-1，依赖 sha1
+- hmac/               RFC 2104 HMAC，泛化到 SHA-1 / SHA-256 / SHA-512
 - base32/             RFC 4648 Base32 编解码，无依赖
 - hotp/               RFC 4226 HOTP + OtpConfig / OtpError，依赖 hmac
 - totp/               RFC 6238 TOTP，依赖 hotp
@@ -94,7 +94,7 @@ pub fn hmac_sha512(key : Bytes, msg : Bytes) -> Bytes
 `OtpConfig` 与 `OtpError` 定义在 `core/totp/hotp`（HOTP 与 TOTP 共用同一份参数与错误），`totp` 包直接复用，`totp` / `hotp` 之外的调用方 import 一次即可。
 
 ```text
-pub(all) enum Algorithm { Sha1 }   // Sha256 / Sha512 见 M5
+pub(all) enum Algorithm { Sha1, Sha256, Sha512 }
 
 pub(all) struct OtpConfig {
   digits : Int        // 6..=9，默认 6

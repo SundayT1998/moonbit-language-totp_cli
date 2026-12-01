@@ -73,9 +73,11 @@ $ mpeek --json github
 
 默认参数：6 位数字、30 秒周期、SHA-1。`-q` 与 `--json` 互斥；两者都不带时走默认的人类可读输出。
 
+`--algorithm`（别名 `-a`）选择摘要算法：`sha1` / `sha256` / `sha512`，大小写不敏感，非法值属于用法错误（退出码 `2`）。算法必须与站点注册时的一致，否则算出来的数字永远对不上。
+
 ## 工作原理
 
-`mpeek` 实现的是 TOTP（RFC 6238）：把 base32 密钥解码成字节，以当前 Unix 时间戳除以周期（默认 30 秒）得到计数器，做一次 HMAC-SHA1，再按动态截断取低 6 位、左补零成字符串。
+`mpeek` 实现的是 TOTP（RFC 6238）：把 base32 密钥解码成字节，以当前 Unix 时间戳除以周期（默认 30 秒）得到计数器，按所选算法（默认 SHA-1）做一次 HMAC，再按动态截断取低 6 位、左补零成字符串。动态截断的偏移只看摘要最后一个字节的低 4 位，所以 SHA-512 的 64 字节结果同样取末字节，没有特例。
 
 口令每次运行都现算，既不缓存也不写盘；落盘的只有本地账户配置。配置文件在 macOS / Linux 下是 `~/.config/mpeek/accounts.toml`，Windows 下是 `%APPDATA%\mpeek\accounts.toml`，目录权限 `0700`、文件权限 `0600`。没有网络请求，没有后台服务。
 
@@ -84,27 +86,28 @@ $ mpeek --json github
 ```text
 cmd/main/                可执行入口，构建后就是 mpeek 二进制
 mpeek.mbt                库代码：账户配置读写与渲染
-core/totp/               自研 TOTP 库（base32 / sha1 / hmac / hotp / totp）
+core/totp/               自研 TOTP 库（base32 / sha1 / sha256 / hmac / hotp / totp）
 mpeek_test.mbt           黑盒测试（面向公开 API）
 mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 ```
 
 依赖方向单向：`cmd/main → mpeek → core/totp`；核心逻辑不依赖终端 I/O，可独立测试。
 
-`core/totp` 是自己写的 TOTP 实现，不引第三方 OTP 依赖：原语层（Base32 / SHA-1 / HMAC）与 OTP 层（HOTP / TOTP）分开成包，时间只从 `now_ms` 注入，所以 RFC 4226 / RFC 6238 的测试向量可以直接断言。设计见 `docs/totp-design.md`。
+`core/totp` 是自己写的 TOTP 实现，不引第三方 OTP 依赖：原语层（Base32 / SHA-1 / SHA-256 / SHA-512 / HMAC）与 OTP 层（HOTP / TOTP）分开成包，时间只从 `now_ms` 注入，所以 RFC 4226 / RFC 4231 / RFC 6238 的测试向量可以直接断言。HMAC 按 RFC 2104 泛化：三种算法各自的 block size（64 / 64 / 128 字节）与长密钥先哈希的分支分开走，TOTP 按 `config.algorithm` 分派摘要。设计见 `docs/totp-design.md`。
 
 ## 已知限制
 
 - 密钥以明文存在本地配置文件里（目录 `0700`、文件 `0600`）。`mpeek` 不是保险库，别把配置文件提交到仓库或同步到不可信的地方。
 - 依赖系统时钟：机器时间偏差超过一个时间步（默认 30 秒）时口令会不匹配，校准时间即可。
-- 目前覆盖 TOTP、6 位数字、SHA-1；HOTP、SHA-256 / SHA-512、自定义位数与周期尚未实现。
+- 库层支持 SHA-1 / SHA-256 / SHA-512；CLI 的 `--digits`、`--period` 与账户存储尚未接上，`mpeek add` 仍在路线图上。
 - 不提供自动填充、浏览器插件、云同步——这些不是「瞥一眼就走」的一部分，见下方路线图。
 - 项目处于早期阶段，命令行选项与配置格式仍可能变动。
 
 ## 路线图
 
 - TOTP（6 位 / 30 秒 / SHA-1）、明文本地配置、静默与 JSON 输出
-- HOTP、SHA-256 / SHA-512、自定义位数与周期
+- 原语层补齐 SHA-256 / SHA-512，HMAC 泛化，TOTP 支持三种算法（RFC 4231 / RFC 6238 多算法向量）
+- HOTP、自定义位数与周期
 - 可选的系统钥匙串存储（macOS Keychain / Windows Credential Manager / libsecret）
 - 交互式选择与 fzf 集成
 
