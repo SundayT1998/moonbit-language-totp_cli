@@ -77,6 +77,16 @@ pub fn totp_from_base32(
 /// negative means the code is from an earlier step, positive from a later one.
 /// Whether to accept drift, warn on it, or reject anything but `0` is a policy
 /// decision left to the caller.
+///
+/// A code that matches no step in the window raises `@hotp.CodeMismatch`; that
+/// is a different outcome from a rejected `window` or config, which raise the
+/// validation errors.
+///
+/// ```text
+/// let config = @hotp.OtpConfig::default()
+/// let secret : Bytes = b"12345678901234567890"
+/// verify(totp(secret, 59_000L, config), secret, 59_000L, config) == 0
+/// ```
 pub fn verify(
   code : String,
   secret : Bytes,
@@ -98,5 +108,5 @@ pub fn verify(
       return offset
     }
   }
-  raise @hotp.InvalidDigits(-1)
+  raise @hotp.CodeMismatch
 }

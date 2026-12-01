@@ -19,6 +19,7 @@ pub(all) suberror OtpError {
   InvalidDigits(Int32)
   InvalidPeriod(Int32)
   NegativeTime(Int64)
+  CodeMismatch
 }
 
 // Types and methods

@@ -181,3 +181,163 @@ test "two-digit seconds are padded, longer periods are not truncated" {
   let table = render_table([account], 59_000L)
   assert_true(table.contains("3541s"))
 }
+
+///|
+test "an issuer wider than the header widens the column" {
+  let accounts = [
+    Account::new("a", "JBSWY3DPEHPK3PXP", issuer="A very long issuer name"),
+  ]
+  let table = render_table(accounts, 59_000L)
+  // The header pads the issuer column to the widest value, so the row lines up
+  // only if the header was widened too.
+  let listed = render_list(accounts)
+  for line in [table, listed] {
+    assert_true(line.contains("A very long issuer name"))
+    assert_true(line.contains("issuer"))
+  }
+  let header = render_list(accounts).split("\n").collect()[0]
+  assert_true(header.contains("issuer       "))
+}
+
+///|
+test "JSON escapes a backslash and closes an empty object" {
+  let account = Account::new("back\\slash", "JBSWY3DPEHPK3PXP")
+  let json = render_json([account], 59_000L, array=false)
+  assert_true(json.contains("\"name\":\"back\\\\slash\""))
+  // Asked for an object but given no accounts: still valid JSON.
+  assert_eq(render_json([], 59_000L, array=false), "{}")
+  // Two accounts need a separating comma.
+  let both = render_json([account, account], 59_000L)
+  assert_true(both.contains("},{"))
+  assert_true(both.has_prefix("[{"))
+  assert_true(both.has_suffix("}]"))
+}
+
+///|
+test "a plus sign with nothing after it is not a number" {
+  assert_true(
+    (Ok(parse_int("+")) catch { _ => Err(InvalidNumber("+")) })
+    is Err(InvalidNumber(_)),
+  )
+  assert_true(
+    (Ok(parse_int("-")) catch { _ => Err(InvalidNumber("-")) })
+    is Err(InvalidNumber(_)),
+  )
+}
+
+///|
+test "an unquoted or unknown-valued field is a parse error" {
+  for
+    text in [
+      "[[accounts]]\nname = a\nsecret = \"JBSWY3DPEHPK3PXP\"\n", "[[accounts]]\nname = \"a\"\nsecret = \"JBSWY3DPEHPK3PXP\"\ndigits = \"six\"\n",
+      "[[accounts]]\nname = \"a\"\nsecret = \"JBSWY3DPEHPK3PXP\"\nalgorithm = \"md5\"\n",
+    ] {
+    assert_true(
+      (Ok(parse_accounts(text)) catch { _ => Err(NotFound) }) is Err(_),
+    )
+  }
+}
+
+///|
+test "a line before the first block is a parse error" {
+  let caught = try {
+    ignore(parse_accounts("name = \"a\"\n"))
+    None
+  } catch {
+    Parse(message, line) => Some((message, line))
+    _ => None
+  }
+  assert_eq(caught, Some(("assignment before [[accounts]]", 1)))
+}
+
+///|
+test "assignments ignore an equals sign inside quotes" {
+  let (key, value) = split_assignment("name = \"a=b\"").unwrap()
+  assert_eq(key, "name")
+  assert_eq(value, "\"a=b\"")
+  assert_true(split_assignment("name = ") is Some(("name", "")))
+}
+
+///|
+test "quoted values round-trip through the newline escape" {
+  let line = quote_toml("two\nlines")
+  assert_eq(parse_quoted(line), Some("two\nlines"))
+  // A dangling backslash is not a valid value.
+  assert_true(parse_quoted("\"dangling\\\"") is None)
+}
+
+///|
+async test "updating an account keeps its position and rejects a stranger" {
+  let files : Map[String, String] = Map([])
+  let read : async (String) -> String raise ConfigError = fn(
+    path,
+  ) -> String raise ConfigError {
+    match files.get(path) {
+      Some(text) => text
+      None => raise NotFound
+    }
+  }
+  let write : async (String, String, Int64) -> Unit raise ConfigError = fn(
+    path,
+    text,
+    permission,
+  ) -> Unit raise ConfigError {
+    // A real store applies the mode; the map only checks that the caller asked
+    // for 0600, which keeps the `raise` clause honest.
+    if permission != 0o600L {
+      raise Io("unexpected permission")
+    }
+    files[path] = text
+  }
+  let rename : async (String, String) -> Unit raise ConfigError = fn(
+    from,
+    to,
+  ) -> Unit raise ConfigError {
+    match files.get(from) {
+      Some(text) => files[to] = text
+      None => raise NotFound
+    }
+    files.remove(from)
+  }
+  let store : FileStore = { read, write, rename, }
+  let path = "accounts.toml"
+  add_account(store, path, Account::new("first", "JBSWY3DPEHPK3PXP")) catch {
+    _ => fail("the first account should be written")
+  }
+  add_account(store, path, Account::new("second", "JBSWY3DPEHPK3PXP")) catch {
+    _ => fail("the second account should be written")
+  }
+  update_account(
+    store,
+    path,
+    Account::new("first", "JBSWY3DPEHPK3PXP", issuer="Renamed"),
+  ) catch {
+    _ => fail("the account exists, so the update should go through")
+  }
+  let accounts = load_accounts(store, path) catch { _ => fail("should load") }
+  assert_eq(accounts.length(), 2)
+  assert_eq(accounts[0].name, "first")
+  assert_eq(accounts[0].issuer, "Renamed")
+  assert_true(
+    (Ok(update_account(store, path, Account::new("ghost", "JBSWY3DPEHPK3PXP"))) catch {
+      _ => Err(NotFound)
+    })
+    is Err(NotFound),
+  )
+  // The file is still readable after the rejected update.
+  assert_eq(load_accounts(store, path).length(), 2)
+}
+
+///|
+test "an account cannot be built from a URI whose secret does not decode" {
+  let uri : @otpauth.OtpAuthUri = {
+    issuer: "",
+    account_name: "a",
+    secret: "????",
+    config: @hotp.OtpConfig::default(),
+  }
+  assert_true(
+    (Ok(account_of_uri(uri)) catch { e => Err(e) })
+    is Err(@hotp.InvalidBase32(_)),
+  )
+}
