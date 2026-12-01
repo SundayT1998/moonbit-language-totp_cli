@@ -47,7 +47,7 @@ pub suberror CliError {
 ///|
 /// Parse the arguments, run the command, and return the text to write plus the
 /// exit code. Nothing here touches stdout, so the whole CLI is testable.
-async fn run(
+pub async fn run(
   args : Array[String],
   now_ms : Int64,
   store : @lib.FileStore,
@@ -264,8 +264,11 @@ fn number(value : String, flag : String) -> Int32 raise CliError {
 ///|
 /// Where the account file lives: `$MPEEK_CONFIG` first (the end-to-end tests use
 /// it to stay away from the real one), then `$XDG_CONFIG_HOME/mpeek`, then
-/// `~/.config/mpeek`, and finally `%APPDATA%\mpeek` on Windows.
-fn config_path() -> String {
+/// `%APPDATA%\mpeek` on Windows, and finally `~/.config/mpeek`.
+///
+/// Public only so the tests can assert the path they expect; nothing outside
+/// this file has a reason to call it.
+pub fn config_path() -> String {
   match @env.get_env_var("MPEEK_CONFIG") {
     Some(path) if path.length() > 0 => return path
     _ => ()

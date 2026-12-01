@@ -46,7 +46,15 @@ pub(all) struct Account {
 }
 
 ///|
-/// Defaults for a freshly added account: 6 digits, 30 seconds, SHA-1.
+/// A new account, defaulting to 6 digits, a 30-second period and SHA-1.
+///
+/// Defaults are passed explicitly rather than read from `OtpConfig::default()`
+/// so the storage layer never depends on the OTP layer's idea of a default.
+///
+/// ```text
+/// Account::new("github", "JBSWY3DPEHPK3PXP").digits == 6
+/// Account::new("github", "JBSWY3DPEHPK3PXP", period=60).period == 60
+/// ```
 pub fn Account::new(
   name : String,
   secret : String,
@@ -91,7 +99,11 @@ fn algorithm_name_of(text : String) -> @hotp.Algorithm? {
 
 ///|
 /// Render an `Algorithm` as the lowercase name accepted by `--algorithm`, the
-/// same spelling written to the config file.
+/// same spelling used by the `algorithm` field of the JSON view.
+///
+/// ```text
+/// algorithm_name(@hotp.Sha256) == "sha256"
+/// ```
 pub fn algorithm_name(algorithm : @hotp.Algorithm) -> String {
   match algorithm {
     @hotp.Sha1 => "sha1"
@@ -101,8 +113,12 @@ pub fn algorithm_name(algorithm : @hotp.Algorithm) -> String {
 }
 
 ///|
-/// Same spelling as `algorithm_name`, in the uppercase form the account file
-/// and `otpauth://` URIs use.
+/// Same name as `algorithm_name`, in the uppercase form the account file and
+/// `otpauth://` URIs use.
+///
+/// ```text
+/// algorithm_label(@hotp.Sha1) == "SHA1"
+/// ```
 pub fn algorithm_label(algorithm : @hotp.Algorithm) -> String {
   match algorithm {
     @hotp.Sha1 => "SHA1"
@@ -113,6 +129,15 @@ pub fn algorithm_label(algorithm : @hotp.Algorithm) -> String {
 
 ///|
 /// Parse a decimal integer flag value such as `--digits 8`.
+///
+/// Signs and surrounding whitespace are accepted, and values too long for an
+/// `Int32` saturate instead of wrapping: the range check in the OTP layer then
+/// rejects them with a clear message instead of a surprising one.
+///
+/// ```text
+/// parse_int(" 30 ") == 30
+/// parse_int("8.5") raises InvalidNumber("8.5")
+/// ```
 pub fn parse_int(text : String) -> Int32 raise UsageError {
   let trimmed = text[:].trim()
   if trimmed.length() == 0 {
@@ -159,6 +184,15 @@ pub fn otp_config(account : Account) -> @hotp.OtpConfig {
 
 ///|
 /// Current code for an account, valid until the end of the time step.
+///
+/// The secret is stored as Base32 and decoded here, so plaintext key bytes never
+/// leave the OTP layer. The clock is injected: the same `now_ms` always yields
+/// the same code.
+///
+/// ```text
+/// let a = Account::new("github", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+/// account_code(a, 59_000L) == "287082"       // RFC 6238 appendix B, six digits
+/// ```
 pub fn account_code(
   account : Account,
   now_ms : Int64,
@@ -167,7 +201,15 @@ pub fn account_code(
 }
 
 ///|
-/// Seconds left in the account's current time step.
+/// Seconds left in the account's current time step, in `1..=period`.
+///
+/// The value never drops to zero: on an exact step boundary it reports the full
+/// period, which is what the `剩余` column should show.
+///
+/// ```text
+/// account_remaining(Account::new("a", "JBSWY3DPEHPK3PXP"), 59_000L) == 1
+/// account_remaining(Account::new("a", "JBSWY3DPEHPK3PXP"), 60_000L) == 30
+/// ```
 pub fn account_remaining(
   account : Account,
   now_ms : Int64,
@@ -318,6 +360,11 @@ pub fn render_table(
 ///|
 /// The `list` view: names and issuers only, no codes. `mpeek list` is the safe
 /// thing to run while screen sharing.
+///
+/// ```text
+///   名称    issuer
+///   github  GitHub
+/// ```
 pub fn render_list(accounts : Array[Account], hint~ : String = "") -> String {
   if accounts.length() == 0 {
     return hint
@@ -375,6 +422,14 @@ fn render_one_json(
 ///|
 /// JSON view. A single-element array renders as an array, not an object: the
 /// caller passes a separate flag rather than the library guessing.
+///
+/// Every object carries `name`, `issuer`, `code`, `remaining`, `digits`,
+/// `period` and `algorithm`, so one parser covers both shapes.
+///
+/// ```text
+/// render_json([account], 59_000L, array=false)
+///   == {"name":"github","issuer":"GitHub","code":"287082","remaining":1,"digits":6,"period":30,"algorithm":"sha1"}
+/// ```
 pub fn render_json(
   accounts : Array[Account],
   now_ms : Int64,
@@ -770,10 +825,10 @@ pub async fn remove_account(
 ///|
 /// The account as an `otpauth://totp/...` URI, the form a QR code would carry.
 ///
-/// Serialization only: parsing a URI back into an `Account` needs a name, and a
-/// URI carries an `issuer` plus an account label rather than a mpeek name, so
-/// the reverse direction stays an explicit decision at the CLI layer instead of
-/// a lossy automatic mapping.
+/// Serialization is lossless for the fields a URI can carry. Reading one back
+/// goes through `account_of_uri`, which takes the URI's account label as the
+/// mpeek name; that mapping is a decision for the caller, not an automatic
+/// side effect of parsing.
 ///
 /// ```text
 /// account_uri(Account::new("github", "JBSWY3DPEHPK3PXP", issuer="GitHub"))

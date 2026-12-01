@@ -16,7 +16,8 @@
 ### 1.2 非目标
 
 - TUI、状态机、250ms 心跳、三个视图、键位绑定。
-- 加密保险库、密码解锁、`otpauth://` 导入、二维码导出、mtuck 剪贴板集成。
+- 加密保险库、密码解锁、二维码导出、mtuck 剪贴板集成。
+- `otpauth://` 的**命令入口**（`mpeek add otpauth://...`）。库层已有 `account_uri` / `account_of_uri` 双向转换，见第 6 节；把它接到参数解析上不在本版范围内。
 - 网络请求、云同步、自动填充、浏览器插件。
 - wasm 目标；构建与运行均以 native 为准。
 
@@ -24,18 +25,18 @@
 
 ```text
 .
-├── cmd/main/          可执行入口，构建后就是 mpeek 二进制
-├── mpeek.mbt          库代码：TOTP 计算与账户配置读写
+├── cmd/main/          可执行入口：cli.mbt（命令与参数解析）、main.mbt（写 stdout/stderr、退出码）、store.mbt（唯一碰磁盘的地方）
+├── mpeek.mbt          库代码：账户模型、配置读写、渲染、参数解析
 ├── mpeek_test.mbt     黑盒测试（面向公开 API）
 ├── mpeek_wbtest.mbt   白盒测试（面向内部不变量）
 ├── moon.pkg / moon.mod
-├── core/totp/         自研 TOTP 库：base32 / sha1 / hmac / hotp / totp
+├── core/totp/         自研 TOTP 库：base32 / sha1 / sha256 / sha512 / hmac / hotp / totp / otpauth
 └── docs/spec.md       本文档
 ```
 
 依赖方向严格单向：`cmd/main → mpeek`。`cmd/main` 只负责解析参数、调用库、写 stdout/stderr；库不读取终端状态，不处理按键，但按 README 的分工负责账户配置文件的读写。
 
-口令计算使用仓库内自研的 `core/totp` 目录族（`base32` / `sha1` / `hmac` / `hotp` / `totp`），不再引入第三方 OTP 依赖，见 `docs/totp-design.md`。配置文件使用手写的 TOML 子集解析，不引入额外依赖。
+口令计算使用仓库内自研的 `core/totp` 目录族（`base32` / `sha1` / `sha256` / `sha512` / `hmac` / `hotp` / `totp`，外加解析 `otpauth://` 的叶子包 `otpauth`），不再引入第三方 OTP 依赖，见 `docs/totp-design.md`。配置文件使用手写的 TOML 子集解析，不引入额外依赖。
 
 ## 3. 配置文件
 
@@ -79,11 +80,39 @@ struct Account {
   name: String
   issuer: String
   secret: String        // Base32
-  digits: Int           // 默认 6
-  period: Int           // 默认 30
+  digits: Int32         // 默认 6，范围 6~=9
+  period: Int32         // 默认 30，范围 1~=86400
   algorithm: Algorithm  // Sha1 / Sha256 / Sha512，默认 Sha1
 }
 ```
+
+口令计算不经过 `totp(secret, now_ms, digits, period)` 这种裸参数签名，而是走 `OtpConfig`（与 `core/totp/hotp` 同一份定义，`totp` / `hotp` 共用）：
+
+```text
+pub(all) enum Algorithm { Sha1, Sha256, Sha512 }
+
+pub(all) struct OtpConfig {
+  digits : Int32        // 6~=9，默认 6
+  period : Int32        // 1~=86400，默认 30（秒）
+  algorithm : Algorithm // 默认 Sha1
+}
+
+pub fn OtpConfig::default() -> OtpConfig
+pub fn OtpConfig::validate(Self) -> Unit raise OtpError
+```
+
+密钥类型是 `Bytes`，Base32 只是存储格式，解码发生在 OTP 层内部：
+
+```text
+pub fn hotp(secret : Bytes, counter : Int64, config : OtpConfig) -> String raise OtpError
+pub fn totp(secret : Bytes, now_ms : Int64, config : OtpConfig) -> String raise OtpError
+pub fn totp_from_base32(secret_b32 : String, now_ms : Int64, config : OtpConfig) -> String raise OtpError
+pub fn totp_step(now_ms : Int64, period : Int32) -> Int64 raise OtpError
+pub fn totp_remaining(now_ms : Int64, period : Int32) -> Int32 raise OtpError
+pub fn verify(code : String, secret : Bytes, now_ms : Int64, config : OtpConfig, window~ : Int32 = 1) -> Int32 raise OtpError
+```
+
+`mpeek` 库层在这一组之上只做一层适配：`otp_config(account)` 把账户字段折成 `OtpConfig`，`account_code(account, now_ms)` / `account_remaining(account, now_ms)` 是 CLI 真正调用的入口。
 
 TOTP（RFC 6238）计算步骤：
 
@@ -93,6 +122,8 @@ TOTP（RFC 6238）计算步骤：
 4. 取 HMAC 结果最后一个字节的低 4 位作为偏移 `offset`，从 `offset` 开始取 4 字节并去掉最高位，得到 31 位整数。
 5. `code = value % 10^digits`，左补零到 `digits` 位。
 6. `remaining = period - (floor(now_ms / 1000) % period)`；整除时显示 `period` 而不是 `0`。
+
+校验（`verify`）返回命中步的偏移而不是 `Bool`：`0` 表示同步，负数是更早的步，正数是更晚的步；窗口内一步都没命中时抛 `OtpError::CodeMismatch`，与「参数非法」区分开。
 
 `now_ms` 必须由调用方注入，库不读取系统时间，保证测试可重复。
 
@@ -134,36 +165,57 @@ TOTP（RFC 6238）计算步骤：
 
 ## 6. 库 API（mpeek.mbt）
 
-示意定义，最终以 MoonBit 语法为准：
+与 `moon info` 生成的 `pkg.generated.mbti` 一致（这里是签名，去掉 `pub` 前缀只为阅读，实际全部是 `pub`）：
 
 ```text
 struct FileStore { read, write, rename }        // 由可执行文件注入，库不碰平台包
+pub(all) struct Account { name, issuer, secret, digits : Int32, period : Int32, algorithm : @hotp.Algorithm }
+pub fn Account::new(String, String, issuer? : String, digits? : Int32, period? : Int32, algorithm? : @hotp.Algorithm) -> Account
 
-fn load_accounts(store: FileStore, path: String) -> Array[Account] raise ConfigError
-fn save_accounts(store: FileStore, path: String, accounts: Array[Account]) -> Unit raise ConfigError
-fn add_account(store: FileStore, path: String, account: Account) -> Unit raise ConfigError
-fn update_account(store: FileStore, path: String, account: Account) -> Unit raise ConfigError
-fn remove_account(store: FileStore, path: String, name: String) -> Unit raise ConfigError
+pub async fn load_accounts(FileStore, String) -> Array[Account] raise ConfigError
+pub async fn save_accounts(FileStore, String, Array[Account]) -> Unit raise ConfigError
+pub async fn add_account(FileStore, String, Account) -> Unit raise ConfigError
+pub async fn update_account(FileStore, String, Account) -> Unit raise ConfigError
+pub async fn remove_account(FileStore, String, String) -> Unit raise ConfigError
 
-fn parse_accounts(text: String) -> Array[Account] raise ConfigError
-fn serialize_accounts(accounts: Array[Account]) -> String
-fn find_account(accounts: Array[Account], name: String) -> Account?
-fn account_code(account: Account, now_ms: Int64) -> String raise OtpError
-fn account_remaining(account: Account, now_ms: Int64) -> Int raise OtpError
-fn render_table(accounts: Array[Account], now_ms: Int64) -> String raise OtpError
-fn render_list(accounts: Array[Account]) -> String
-fn render_json(accounts: Array[Account], now_ms: Int64, array~: Bool = true) -> String raise OtpError
+pub fn parse_accounts(String) -> Array[Account] raise ConfigError
+pub fn serialize_accounts(Array[Account]) -> String
+pub fn find_account(Array[Account], String) -> Account?
+
+pub fn otp_config(Account) -> @hotp.OtpConfig
+pub fn account_code(Account, Int64) -> String raise @hotp.OtpError
+pub fn account_remaining(Account, Int64) -> Int32 raise @hotp.OtpError
+pub fn group_code(String) -> String
+pub fn render_table(Array[Account], Int64, hint? : String) -> String raise @hotp.OtpError
+pub fn render_list(Array[Account], hint? : String) -> String
+pub fn render_json(Array[Account], Int64, array? : Bool) -> String raise @hotp.OtpError
+
+pub fn parse_algorithm(String) -> @hotp.Algorithm raise UsageError
+pub fn parse_int(String) -> Int32 raise UsageError
+pub fn algorithm_name(@hotp.Algorithm) -> String
+pub fn algorithm_label(@hotp.Algorithm) -> String
+pub fn is_valid_secret(String) -> Bool
+
+pub fn account_uri(Account) -> String
+pub fn account_of_uri(@otpauth.OtpAuthUri) -> Account raise @hotp.OtpError
 ```
 
-文件 I/O 通过 `FileStore` 注入而不是直接调 `@fs`：库因此可以在不引入平台包的情况下为 `wasm` 目标编译，测试也能用内存 map 驱动整条账户流程。错误用 `raise` 而不是 `Result`，与 `core/totp` 保持一致。
+三处与早期草稿不同，以这里为准：
 
-`cmd/main` 负责参数解析、配置文件路径推导、输出与退出码；库函数不访问 stdout/stderr。
+- `load_accounts` 一族是 `async`，因为 `FileStore` 的三个字段是 `async` 闭包；`core/totp` 一行 I/O 都没有，保持同步。
+- 错误写全路径 `@hotp.OtpError`，`OtpConfig` / `OtpError` 的定义在 `core/totp/hotp`，`totp` 包复用同一份。
+- `render_table` / `render_list` 多一个 `hint~`，空账户列表时直接返回它，CLI 因此不需要在外面判断空配置。
+
+文件 I/O 通过 `FileStore` 注入而不是直接调 `@fs`（`async` 只是为了对上 `core/async/fs` 的签名）：库因此可以在不引入平台包的情况下为 `wasm` 目标编译，测试也能用内存 map 驱动整条账户流程。错误用 `raise` 而不是 `Result`，与 `core/totp` 保持一致。
+
+`cmd/main` 负责参数解析、配置文件路径推导、输出与退出码；库函数不访问 stdout/stderr。`run(args, now_ms, store) -> (String, Int32)` 是这个包对外的全部契约：文本加退出码，因此 CLI 不需要子进程也能断言。
 
 ## 7. 错误处理
 
-- `ConfigError`：`NotFound`、`Io`、`Parse`、`DuplicateName`、`InvalidSecret`。
-- `OtpError`：非法 Base32、非法 `digits` 或 `period`。
-- `CliError`：用法错误、账户不存在、命令执行失败；由 `cmd/main` 统一输出。
+- `ConfigError`：`NotFound`、`Io(String)`、`Parse(String, Int32)`（带行号）、`DuplicateName(String)`、`InvalidSecret(String)`。在 `mpeek` 包。
+- `UsageError`：`UnknownAlgorithm(String)`、`MissingValue(String)`、`InvalidNumber(String)`。在 `mpeek` 包，CLI 映射到退出码 `2`。
+- `OtpError`：`InvalidBase32(Base32Error)`、`InvalidDigits(Int32)`、`InvalidPeriod(Int32)`、`NegativeTime(Int64)`、`CodeMismatch`。在 `core/totp/hotp`。
+- `CliError`：`Usage(String)` / `Runtime(String)`，由 `cmd/main` 统一转成文本 + 退出码。
 - 错误信息不得包含完整 secret。
 
 ## 8. 构建与平台
@@ -175,23 +227,27 @@ fn render_json(accounts: Array[Account], now_ms: Int64, array~: Bool = true) -> 
 
 ## 9. 测试策略
 
-- `mpeek_wbtest.mbt`：内部不变量，包括 TOML 子集解析、引号转义、重复键与重复 `name`、字段顺序、中文名称的列宽对齐。
-- `cmd/main` 的测试随包进行，`run` 拆成「解析 → 执行 → 返回文本 + 退出码」，因此不需要子进程也能断言输出与退出码。
+- `mpeek_wbtest.mbt`：内部不变量，包括 TOML 子集解析、引号转义、重复键与重复 `name`、字段顺序、中文名称的列宽对齐、`update_account` 的就地替换。
 - `mpeek_test.mbt`：公开 API 黑盒测试，使用固定 `now_ms` 与 RFC 6238 测试向量，断言口令字符串。
-- `cmd/main`：端到端断言覆盖 add / list / rm / 单账户 / `--json` / 空配置提示 / 各退出码，全部通过注入的 in-memory `FileStore` 运行，不触碰真实用户目录。
+- `cmd/main`：`run` 拆成「解析 → 执行 → 返回文本 + 退出码」，所以不需要子进程：`cli_test.mbt` 覆盖 add / list / rm / 单账户 / `--json` / 空配置提示 / 各退出码，`main_wbtest.mbt` 覆盖入口把参数、时钟与 store 接起来的这一层。两者全部通过注入的 in-memory `FileStore` 运行，不触碰真实用户目录。
+- 唯一没有自动覆盖的是 `store.mbt` 与 `main.mbt` 里的 syscall 薄壳（读写真实文件、写 stdout/stderr、`exit`），理由见 `moon coverage analyze` 的残留行与 PR 说明。
 - 按项目约定运行 `moon test`，最后运行 `moon info && moon fmt` 并检查 `.mbti` 差异。
 
 ## 10. 已知限制与路线图
+
+当前实现状态：第 5 节的命令表逐条可用，`--algorithm` / `--digits` / `--period` 全部真生效并落盘，`otpauth://` 的库层双向转换已实现（`account_uri` / `account_of_uri`）。
 
 已知限制：
 
 - 密钥明文落盘（目录 `0700`、文件 `0600`），不是保险库。
 - 依赖系统时钟，偏差超过一个周期会导致口令不匹配。
 - 目前只覆盖 TOTP；HOTP 尚无命令入口。
+- `otpauth://` 只能当库用，还没有 `mpeek add otpauth://...` 的命令入口。
 - 不提供自动填充、浏览器插件、云同步。
 
 路线图：
 
+- `otpauth://` 的命令入口（扫码导入的文本形态）。
 - HOTP 命令入口。
 - 可选的系统钥匙串存储（macOS Keychain / Windows Credential Manager / libsecret）。
 - 交互式选择与 fzf 集成。

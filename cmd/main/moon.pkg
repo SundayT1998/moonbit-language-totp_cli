@@ -13,6 +13,14 @@ import {
   "moonbitlang/core/env",
 }
 
+import {
+  "moonbitlang/core/async",
+} for "test"
+
+import {
+  "moonbitlang/core/async",
+} for "wbtest"
+
 supported_targets = "+native"
 
 pkgtype(kind: "executable")
