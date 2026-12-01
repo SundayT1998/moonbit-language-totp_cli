@@ -7,6 +7,7 @@
 import {
   "SundayT1998/mpeek" @lib,
   "SundayT1998/mpeek/core/totp/hotp",
+  "SundayT1998/mpeek/platform",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/stdio",
   "moonbitlang/core/encoding/utf8",
@@ -16,3 +17,8 @@ import {
 supported_targets = "+native"
 
 pkgtype(kind: "executable")
+
+import {
+  "SundayT1998/mpeek" @lib,
+  "moonbitlang/core/async",
+} for "wbtest"

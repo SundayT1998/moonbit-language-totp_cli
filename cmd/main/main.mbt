@@ -9,7 +9,12 @@ async fn main {
   let args = @env.args()
   // One clock read for the whole run: a code never rotates mid-table.
   let now_ms = @env.now().reinterpret_as_int64() & 0x7FFFFFFFFFFFFFFFL
-  let (output, code) = run(args[1:].to_owned(), now_ms, native_store())
+  let (output, code) = run(
+    args[1:].to_owned(),
+    now_ms,
+    native_store(),
+    native_clipboard(),
+  )
   if output.length() > 0 {
     if code == 0 {
       emit(@stdio.stdout, output)

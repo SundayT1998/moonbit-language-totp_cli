@@ -48,7 +48,8 @@ moon add SundayT1998/mpeek
 mpeek add github JBSWY3DPEHPK3PXP   # 录入站点的 base32 密钥
 mpeek                              # 瞥一眼：所有账户的当前口令
 mpeek github                       # 只要一个：只输出六位数字
-mpeek -q gitea | pbcopy            # 直接丢进剪贴板（macOS）
+mpeek github --copy                # 直接进剪贴板，屏幕上一个数字都不留
+mpeek -q gitea | pbcopy            # 也还能自己接管道（macOS）
 ```
 
 不带参数时列出全部账户与当前口令；指定账户名时只打印六位数字，末尾只有一个换行，方便直接管道给 `pbcopy`、`xclip` 或 `wl-copy`。
@@ -68,10 +69,20 @@ $ mpeek --json github
 | `mpeek add <name> <secret>` | | 录入 base32 密钥（`--issuer`、`--digits`、`--period`、`--algorithm` 可选） |
 | `mpeek rm <name>` | `remove` | 删除账户 |
 | `mpeek -q <name>` | `--quiet` | 静默模式，只输出数字 |
+| `mpeek <name> --copy` | `-c` | 把口令放进系统剪贴板，屏幕上不打印数字 |
 | `mpeek --json [name]` | `-j` | 以 JSON 输出，含 `code` 与 `remaining` |
 | `mpeek help` / `version` | `-h` / `--help`、`--version` | 帮助 / 版本号 |
 
-默认参数：6 位数字、30 秒周期、SHA-1。`-q` 与 `--json` 互斥；两者都不带时走默认的人类可读输出。
+默认参数：6 位数字、30 秒周期、SHA-1。`-q` 与 `--json` 互斥，`--copy` 与 `--json` 互斥；都不带时走默认的人类可读输出。
+
+`--copy`（别名 `-c`）把口令写进系统剪贴板而不是 stdout——只写**纯数字**，不带 3+3 的分组空格，粘到网站上就是原样。屏幕上也**不打印**口令，只留一行 `已复制 github 的口令到剪贴板`，这样在录屏、共享屏幕或者终端里留着滚动记录时不会白送一个口令。它只对「指定了一个账户」的形态有意义：`mpeek --copy`、`mpeek list --copy` 属于用法错误（退出码 `2`），因为没法定「复制哪一行」。
+
+剪贴板后端按平台自动挑，不需要配置：
+
+- Windows / macOS：直接调系统 API（Win32 剪贴板、AppKit `NSPasteboard`），不依赖外部命令。
+- Wayland：`wl-copy`；X11：`xclip`，再退到 `xsel`。
+
+探测在算口令之前完成，图形会话不通时会直接告诉你缺什么、装什么（`mpeek: 图形会话在，但没找到剪贴板工具…`），而不是先算出一个口令再失败。
 
 配置文件位置可用 `MPEEK_CONFIG` 覆盖，其次看 `XDG_CONFIG_HOME`。退出码：`0` 成功、`1` 运行时错误（账户不存在、配置损坏）、`2` 用法错误；错误信息只走 stderr，不会混进管道。
 
@@ -89,15 +100,19 @@ $ mpeek --json github
 cmd/main/main.mbt        入口：读时钟、拿参数、写 stdout/stderr、设退出码
 cmd/main/cli.mbt         命令表与参数解析（纯函数，不碰终端）
 cmd/main/store.mbt       唯一碰磁盘的地方：把 @fs 包成库要的 FileStore
+cmd/main/clipboard.mbt   唯一碰剪贴板的地方：把 platform 包成命令行要的 CopyBackend
+platform/                剪贴板写入的 C 实现（Win32 / AppKit / wl-copy·xclip·xsel）与后端探测
 mpeek.mbt                库代码：账户模型、配置读写、渲染、参数解析
 core/totp/               自研 TOTP 库（base32 / sha1 / sha256 / sha512 / hmac / hotp / totp / otpauth）
 mpeek_test.mbt           黑盒测试（面向公开 API）
 mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 ```
 
-依赖方向单向：`cmd/main → mpeek → core/totp`；核心逻辑不依赖终端 I/O，可独立测试。库不 import 任何平台包——文件读写由 `FileStore` 注入，所以库本身也能编到 `wasm` 目标，测试则用内存 map 跑完整条账户流程。
+依赖方向单向：`cmd/main → mpeek → core/totp`，另有一条 `cmd/main → platform`（只在命令行层）。核心逻辑不依赖终端 I/O，可独立测试。库不 import 任何平台包——文件读写由 `FileStore` 注入，所以库本身也能编到 `wasm` 目标，测试则用内存 map 跑完整条账户流程。
 
 `core/totp` 是自己写的 TOTP 实现，不引第三方 OTP 依赖：原语层（Base32 / SHA-1 / SHA-256 / SHA-512 / HMAC）与 OTP 层（HOTP / TOTP）分开成包，时间只从 `now_ms` 注入，所以 RFC 4226 / RFC 6238 的测试向量可以直接断言。三套摘要都带增量 hasher，HMAC 不必为了拼 `ipad || message` 而复制整条消息。
+
+`platform` 只做一件事：把一段文本写进系统剪贴板。C 侧按平台分派（`clipboard_backend.c`），MoonBit 侧先探一遍环境再决定用哪个后端——探测拿到的是一份纯数据快照（PATH 里有哪些命令、`DISPLAY` / `WAYLAND_DISPLAY` 是什么、socket 在不在），所以各种残缺环境都能在单元测试里造出来，不用真的起 X server。`cmd/main` 通过注入的 `CopyBackend` 调用它，测试用一个内存实现跑完整条命令，库包本身也因此仍然编得了 `wasm`。
 
 `core/totp/otpauth` 把 `otpauth://totp/...` 解析成 `OtpAuthUri`（含 `OtpConfig` 与 Base32 密钥），也能把一个账户序列化回 URI。它是叶子包，只依赖 `base32`；HOTP 类型的 URI 明确报 `UnsupportedType` 而不是当 TOTP 算，错误信息只带密钥长度、不带密钥原文。设计见 `docs/totp-design.md`。
 
@@ -107,11 +122,13 @@ mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 - 依赖系统时钟：机器时间偏差超过一个时间步（默认 30 秒）时口令会不匹配，校准时间即可。
 - 命令层已接上 SHA-1 / SHA-256 / SHA-512 与 `--digits` / `--period`；HOTP（固定计数器）仍只在库层提供，没有对应命令。
 - 不提供自动填充、浏览器插件、云同步——这些不是「瞥一眼就走」的一部分，见下方路线图。
+- 剪贴板只写不读，也不监听变更：`--copy` 是「把这一次的口令放在手边」，不是剪贴板管理器。
+- 无图形会话（纯 SSH、CI、无 X11 的容器）时 `--copy` 不可用，会明确报错；这时仍然可以直接读 stdout 或自己接管道。
 - 项目处于早期阶段，命令行选项与配置格式仍可能变动。
 
 ## 路线图
 
-- TOTP（6 位 / 30 秒 / SHA-1）、明文本地配置、静默与 JSON 输出
+- TOTP（6 位 / 30 秒 / SHA-1）、明文本地配置、静默与 JSON 输出、`--copy` 写入系统剪贴板
 - SHA-256 / SHA-512 与自定义位数、周期（`--algorithm` / `--digits` / `--period`）
 - HOTP（固定计数器）——库层已有，命令层待接
 - 可选的系统钥匙串存储（macOS Keychain / Windows Credential Manager / libsecret）
