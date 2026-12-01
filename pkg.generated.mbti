@@ -6,17 +6,77 @@ import {
 }
 
 // Values
+pub fn account_code(Account, Int64) -> String raise @hotp.OtpError
+
+pub fn account_remaining(Account, Int64) -> Int32 raise @hotp.OtpError
+
+pub async fn add_account(FileStore, String, Account) -> Unit raise ConfigError
+
+pub fn algorithm_label(@hotp.Algorithm) -> String
+
 pub fn algorithm_name(@hotp.Algorithm) -> String
+
+pub fn find_account(Array[Account], String) -> Account?
+
+pub fn group_code(String) -> String
+
+pub fn is_valid_secret(String) -> Bool
+
+pub async fn load_accounts(FileStore, String) -> Array[Account] raise ConfigError
+
+pub fn otp_config(Account) -> @hotp.OtpConfig
+
+pub fn parse_accounts(String) -> Array[Account] raise ConfigError
 
 pub fn parse_algorithm(String) -> @hotp.Algorithm raise UsageError
 
+pub fn parse_int(String) -> Int32 raise UsageError
+
+pub async fn remove_account(FileStore, String, String) -> Unit raise ConfigError
+
+pub fn render_json(Array[Account], Int64, array? : Bool) -> String raise @hotp.OtpError
+
+pub fn render_list(Array[Account], hint? : String) -> String
+
+pub fn render_table(Array[Account], Int64, hint? : String) -> String raise @hotp.OtpError
+
+pub async fn save_accounts(FileStore, String, Array[Account]) -> Unit raise ConfigError
+
+pub fn serialize_accounts(Array[Account]) -> String
+
+pub async fn update_account(FileStore, String, Account) -> Unit raise ConfigError
+
 // Errors
+pub(all) suberror ConfigError {
+  NotFound
+  Io(String)
+  Parse(String, Int32)
+  DuplicateName(String)
+  InvalidSecret(String)
+}
+
 pub(all) suberror UsageError {
   UnknownAlgorithm(String)
   MissingValue(String)
+  InvalidNumber(String)
 }
 
 // Types and methods
+pub(all) struct Account {
+  name : String
+  issuer : String
+  secret : String
+  digits : Int32
+  period : Int32
+  algorithm : @hotp.Algorithm
+}
+pub fn Account::new(String, String, issuer? : String, digits? : Int32, period? : Int32, algorithm? : @hotp.Algorithm) -> Self
+
+pub(all) struct FileStore {
+  read : async (String) -> String raise ConfigError
+  write : async (String, String, Int64) -> Unit raise ConfigError
+  rename : async (String, String) -> Unit raise ConfigError
+}
 
 // Type aliases
 

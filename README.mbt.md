@@ -11,10 +11,10 @@
 
 ```bash
 $ mpeek
-  名称          剩余    口令
-  github        12s     483 912
-  gitea         27s     007 631
-  mail          08s     915 204
+  名称    issuer  剩余  口令
+  github  GitHub   12s  483 912
+  gitea   Gitea    27s  007 631
+  mail             08s  915 204
 
 $ mpeek github
 483912
@@ -55,23 +55,25 @@ mpeek -q gitea | pbcopy            # 直接丢进剪贴板（macOS）
 
 ```text
 $ mpeek --json github
-{"name":"github","code":"483912","remaining":12}
+{"name":"github","issuer":"GitHub","code":"483912","remaining":12,"digits":6,"period":30,"algorithm":"sha1"}
 ```
 
 ## 命令
 
 | 命令 | 别名 | 作用 |
 |---|---|---|
-| `mpeek` | | 列出全部账户与当前六位口令（默认动作，瞥一眼就走） |
-| `mpeek <name>` | | 只打印该账户当前六位数字 |
+| `mpeek` | | 列出全部账户与当前口令（默认动作，瞥一眼就走） |
+| `mpeek <name>` | | 只打印该账户当前口令 |
 | `mpeek list` | `ls` | 只列账户名与 issuer，不显示口令 |
-| `mpeek add <name> <secret>` | | 录入 base32 密钥（`--issuer`、`--digits`、`--period` 可选） |
+| `mpeek add <name> <secret>` | | 录入 base32 密钥（`--issuer`、`--digits`、`--period`、`--algorithm` 可选） |
 | `mpeek rm <name>` | `remove` | 删除账户 |
 | `mpeek -q <name>` | `--quiet` | 静默模式，只输出数字 |
 | `mpeek --json [name]` | `-j` | 以 JSON 输出，含 `code` 与 `remaining` |
 | `mpeek help` / `version` | `-h` / `--help`、`--version` | 帮助 / 版本号 |
 
 默认参数：6 位数字、30 秒周期、SHA-1。`-q` 与 `--json` 互斥；两者都不带时走默认的人类可读输出。
+
+配置文件位置可用 `MPEEK_CONFIG` 覆盖，其次看 `XDG_CONFIG_HOME`。退出码：`0` 成功、`1` 运行时错误（账户不存在、配置损坏）、`2` 用法错误；错误信息只走 stderr，不会混进管道。
 
 `--algorithm`（别名 `-a`）选择摘要算法：`sha1` / `sha256` / `sha512`，大小写不敏感，非法值属于用法错误（退出码 `2`）。算法必须与站点注册时的一致，否则算出来的数字永远对不上。
 
@@ -84,14 +86,16 @@ $ mpeek --json github
 ## 项目结构
 
 ```text
-cmd/main/                可执行入口，构建后就是 mpeek 二进制
-mpeek.mbt                库代码：账户配置读写与渲染
+cmd/main/main.mbt        入口：读时钟、拿参数、写 stdout/stderr、设退出码
+cmd/main/cli.mbt         命令表与参数解析（纯函数，不碰终端）
+cmd/main/store.mbt       唯一碰磁盘的地方：把 @fs 包成库要的 FileStore
+mpeek.mbt                库代码：账户模型、配置读写、渲染、参数解析
 core/totp/               自研 TOTP 库（base32 / sha1 / sha256 / sha512 / hmac / hotp / totp）
 mpeek_test.mbt           黑盒测试（面向公开 API）
 mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 ```
 
-依赖方向单向：`cmd/main → mpeek → core/totp`；核心逻辑不依赖终端 I/O，可独立测试。
+依赖方向单向：`cmd/main → mpeek → core/totp`；核心逻辑不依赖终端 I/O，可独立测试。库不 import 任何平台包——文件读写由 `FileStore` 注入，所以库本身也能编到 `wasm` 目标，测试则用内存 map 跑完整条账户流程。
 
 `core/totp` 是自己写的 TOTP 实现，不引第三方 OTP 依赖：原语层（Base32 / SHA-1 / SHA-256 / SHA-512 / HMAC）与 OTP 层（HOTP / TOTP）分开成包，时间只从 `now_ms` 注入，所以 RFC 4226 / RFC 6238 的测试向量可以直接断言。三套摘要都带增量 hasher，HMAC 不必为了拼 `ipad || message` 而复制整条消息。设计见 `docs/totp-design.md`。
 
@@ -99,14 +103,15 @@ mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 
 - 密钥以明文存在本地配置文件里（目录 `0700`、文件 `0600`）。`mpeek` 不是保险库，别把配置文件提交到仓库或同步到不可信的地方。
 - 依赖系统时钟：机器时间偏差超过一个时间步（默认 30 秒）时口令会不匹配，校准时间即可。
-- 库层已覆盖 HOTP、SHA-1 / SHA-256 / SHA-512 与 6~9 位数字；CLI 尚未开放 `--algorithm`，命令层目前仍是 TOTP + SHA-1。
+- 命令层已接上 SHA-1 / SHA-256 / SHA-512 与 `--digits` / `--period`；HOTP（固定计数器）仍只在库层提供，没有对应命令。
 - 不提供自动填充、浏览器插件、云同步——这些不是「瞥一眼就走」的一部分，见下方路线图。
 - 项目处于早期阶段，命令行选项与配置格式仍可能变动。
 
 ## 路线图
 
 - TOTP（6 位 / 30 秒 / SHA-1）、明文本地配置、静默与 JSON 输出
-- HOTP、SHA-256 / SHA-512、自定义位数与周期（库层已完成，CLI 待接）
+- SHA-256 / SHA-512 与自定义位数、周期（`--algorithm` / `--digits` / `--period`）
+- HOTP（固定计数器）——库层已有，命令层待接
 - 可选的系统钥匙串存储（macOS Keychain / Windows Credential Manager / libsecret）
 - 交互式选择与 fzf 集成
 

@@ -1,11 +1,41 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "SundayT1998/mpeek/cmd/main"
 
+import {
+  "SundayT1998/mpeek/core/totp/hotp",
+}
+
 // Values
+pub const HINT : String = "还没有账户。先录入一个：mpeek add <name> <secret>\n"
+
+pub const USAGE : String = "mpeek — 终端里的一次性口令，瞥一眼就走\n\n用法：\n  mpeek                         列出全部账户与当前口令\n  mpeek <name>                  只打印该账户的口令\n  mpeek list | ls               只列账户名与 issuer，不显示口令\n  mpeek add <name> <secret>     录入 base32 密钥\n  mpeek rm <name>               删除账户（别名 remove）\n  mpeek help | version          帮助 / 版本号\n\n选项：\n  -q, --quiet                   只输出数字\n  -j, --json                    输出 JSON，含 code 与 remaining\n  -a, --algorithm <name>        sha1 / sha256 / sha512，默认 sha1\n      --digits <6..9>           口令位数，默认 6\n      --period <1..86400>       时间步长，单位秒，默认 30\n      --issuer <text>           账户的 issuer\n  -h, --help                    显示本帮助\n      --version                 显示版本号\n\n配置文件：$XDG_CONFIG_HOME/mpeek/accounts.toml，\n         缺省 ~/.config/mpeek/accounts.toml（Windows: %APPDATA%\\mpeek\\accounts.toml）\n"
+
+pub const VERSION : String = "0.2.0"
 
 // Errors
+pub suberror CliError {
+  Usage(String)
+  Runtime(String)
+}
 
 // Types and methods
+pub enum Command {
+  Show(Flags, String?)
+  List(Flags)
+  Add(Flags, String, String)
+  Remove(String)
+  Help
+  Version
+}
+
+pub struct Flags {
+  quiet : Bool
+  json : Bool
+  issuer : String
+  digits : Int32
+  period : Int32
+  algorithm : @hotp.Algorithm
+}
 
 // Type aliases
 

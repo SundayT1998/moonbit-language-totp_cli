@@ -101,9 +101,9 @@ TOTP（RFC 6238）计算步骤：
 | 命令 | 别名 | 作用 |
 | --- | --- | --- |
 | `mpeek` | | 列出全部账户名、剩余秒数与当前口令 |
-| `mpeek <name>` | | 只打印该账户当前六位数字 |
+| `mpeek <name>` | | 只打印该账户当前口令 |
 | `mpeek list` | `ls` | 只列账户名与 issuer，不显示口令 |
-| `mpeek add <name> <secret>` | | 录入 Base32 密钥；`--issuer`、`--digits`、`--period` 可选 |
+| `mpeek add <name> <secret>` | | 录入 Base32 密钥；`--issuer`、`--digits`、`--period`、`--algorithm` 可选 |
 | `mpeek rm <name>` | `remove` | 删除账户 |
 | `mpeek -q <name>` | `--quiet` | 静默模式，只输出数字 |
 | `mpeek --json [name]` | `-j` | 以 JSON 输出，含 `code` 与 `remaining` |
@@ -111,30 +111,51 @@ TOTP（RFC 6238）计算步骤：
 
 输出约定：
 
-- 默认列表为人类可读表格，列名为 `名称`、`剩余`、`口令`；口令按 3+3 分组显示，如 `483 912`。
+- 默认列表为人类可读表格，列名为 `名称`、`剩余`、`口令`；有 issuer 时多一列 `issuer`。六位口令按 3+3 分组显示，如 `483 912`；`--digits` 非 6 时不分组。列宽按终端显示宽度计算，中文名称不会把表头挤歪。
 - `mpeek <name>` 和 `mpeek -q <name>` 只输出数字加一个换行，不输出账户名或提示。
-- `mpeek --json <name>` 输出对象，例如 `{"name":"github","code":"483912","remaining":12}`；不带 name 时输出同类对象的数组。字符串字段按 JSON 规则转义。
+- 空配置时打印一行提示（指向 `mpeek add`）而不是空表；`mpeek list` 同样。
+- `mpeek --json <name>` 输出单个对象；不带 name 时输出同类对象的数组（只有一个账户也是数组）。字段为 `name`、`issuer`、`code`、`remaining`、`digits`、`period`、`algorithm`，例如 `{"name":"github","issuer":"GitHub","code":"483912","remaining":12,"digits":6,"period":30,"algorithm":"sha1"}`。字符串字段按 JSON 规则转义。
 - `-q` 与 `--json` 互斥，同时使用属于用法错误。
 - 成功结果写 stdout，错误写 stderr；退出码 `0` 成功、`1` 运行时错误、`2` 用法错误。
 
 `--algorithm`（别名 `-a`）接受 `sha1` / `sha256` / `sha512`，大小写不敏感；其他值属用法错误，退出码 `2`。
 
-当前实现范围：默认 `6` 位、`30` 秒周期、SHA-1，算法可切换为 SHA-256 / SHA-512。README 的已知限制说明自定义位数与周期尚未实现；命令接受 `--digits`、`--period` 参数，但非默认值在 v0.1 不生效，应作为路线图项处理。
+当前实现范围：`--algorithm`（`sha1` / `sha256` / `sha512`）、`--digits`（6~9）、`--period`（1~86400 秒）全部生效，并随账户写入配置文件；读出时按账户各自的参数计算。HOTP（固定计数器）只在库层提供，没有对应命令。
+
+参数校验的时机与退出码：
+
+- 拼写错误（未知选项、`--algorithm` 未知值、缺值、`--digits` 非整数、`-q` 与 `--json` 同用）属于用法错误，退出码 `2`。
+- 取值越界（`--digits 12`、`--period 0`）由 OTP 层报错，同样退出码 `2`。`mpeek add` 会在写文件之前先算一次口令，因此越界参数不会留下半条配置。
+- 账户不存在、配置文件损坏属于运行时错误，退出码 `1`。
+
+`mpeek <name>` 与 `mpeek -q <name>` 的输出一致（数字加一个换行）；`-q` 只在「列出全部账户」时与默认表格视图有区别，为的是保留 `pbcopy` 友好的纯数字输出。
+
+配置文件路径可用 `MPEEK_CONFIG` 覆盖（端到端测试用它避开真实配置），其次是 `XDG_CONFIG_HOME`。
 
 ## 6. 库 API（mpeek.mbt）
 
 示意定义，最终以 MoonBit 语法为准：
 
 ```text
-fn load_accounts(path: String) -> Result[Array[Account], ConfigError]
-fn save_accounts(path: String, accounts: Array[Account]) -> Result[Unit, ConfigError]
-fn add_account(path: String, account: Account) -> Result[Unit, ConfigError]
-fn remove_account(path: String, name: String) -> Result[Unit, ConfigError]
-fn totp(secret: String, now_ms: Int64, digits: Int, period: Int) -> Result[String, OtpError]
-fn remaining(now_ms: Int64, period: Int) -> Int
-fn render_table(accounts: Array[Account], now_ms: Int64) -> String
-fn render_json(accounts: Array[Account], now_ms: Int64) -> String
+struct FileStore { read, write, rename }        // 由可执行文件注入，库不碰平台包
+
+fn load_accounts(store: FileStore, path: String) -> Array[Account] raise ConfigError
+fn save_accounts(store: FileStore, path: String, accounts: Array[Account]) -> Unit raise ConfigError
+fn add_account(store: FileStore, path: String, account: Account) -> Unit raise ConfigError
+fn update_account(store: FileStore, path: String, account: Account) -> Unit raise ConfigError
+fn remove_account(store: FileStore, path: String, name: String) -> Unit raise ConfigError
+
+fn parse_accounts(text: String) -> Array[Account] raise ConfigError
+fn serialize_accounts(accounts: Array[Account]) -> String
+fn find_account(accounts: Array[Account], name: String) -> Account?
+fn account_code(account: Account, now_ms: Int64) -> String raise OtpError
+fn account_remaining(account: Account, now_ms: Int64) -> Int raise OtpError
+fn render_table(accounts: Array[Account], now_ms: Int64) -> String raise OtpError
+fn render_list(accounts: Array[Account]) -> String
+fn render_json(accounts: Array[Account], now_ms: Int64, array~: Bool = true) -> String raise OtpError
 ```
+
+文件 I/O 通过 `FileStore` 注入而不是直接调 `@fs`：库因此可以在不引入平台包的情况下为 `wasm` 目标编译，测试也能用内存 map 驱动整条账户流程。错误用 `raise` 而不是 `Result`，与 `core/totp` 保持一致。
 
 `cmd/main` 负责参数解析、配置文件路径推导、输出与退出码；库函数不访问 stdout/stderr。
 
@@ -149,14 +170,15 @@ fn render_json(accounts: Array[Account], now_ms: Int64) -> String
 
 - 构建命令：`moon build --release --target native`。
 - 产物路径：`_build/native/release/build/cmd/main/main.exe`，安装时改名为 `mpeek`。
-- `moon.mod` 当前 `preferred_target = "wasm"` 与 README 的 native 安装方式不一致，建议改为 `native`；无论是否修改，安装文档都显式指定 `--target native`。
+- `moon.mod` 的 `preferred_target` 已改为 `native`，与 README 的安装方式一致；库本身仍然可以单独编到 `wasm` 目标（不依赖任何平台包）。
 - 配置文件路径按操作系统区分，见第 3 节；不需要任何网络权限。
 
 ## 9. 测试策略
 
-- `mpeek_wbtest.mbt`：内部不变量，包括 Base32 解码、动态截断、TOML 子集解析/序列化、剩余秒数边界。
+- `mpeek_wbtest.mbt`：内部不变量，包括 TOML 子集解析、引号转义、重复键与重复 `name`、字段顺序、中文名称的列宽对齐。
+- `cmd/main` 的测试随包进行，`run` 拆成「解析 → 执行 → 返回文本 + 退出码」，因此不需要子进程也能断言输出与退出码。
 - `mpeek_test.mbt`：公开 API 黑盒测试，使用固定 `now_ms` 与 RFC 6238 测试向量，断言口令字符串。
-- `cmd/main`：少量端到端测试，使用临时配置目录与管道输入，不依赖真实用户目录。
+- `cmd/main`：端到端断言覆盖 add / list / rm / 单账户 / `--json` / 空配置提示 / 各退出码，全部通过注入的 in-memory `FileStore` 运行，不触碰真实用户目录。
 - 按项目约定运行 `moon test`，最后运行 `moon info && moon fmt` 并检查 `.mbti` 差异。
 
 ## 10. 已知限制与路线图
@@ -165,12 +187,12 @@ fn render_json(accounts: Array[Account], now_ms: Int64) -> String
 
 - 密钥明文落盘（目录 `0700`、文件 `0600`），不是保险库。
 - 依赖系统时钟，偏差超过一个周期会导致口令不匹配。
-- 目前只覆盖 TOTP、6 位、SHA-1；HOTP、SHA-256 / SHA-512、自定义位数与周期尚未实现。
+- 目前只覆盖 TOTP；HOTP 尚无命令入口。
 - 不提供自动填充、浏览器插件、云同步。
 
 路线图：
 
-- HOTP、SHA-256 / SHA-512、自定义位数与周期。
+- HOTP 命令入口。
 - 可选的系统钥匙串存储（macOS Keychain / Windows Credential Manager / libsecret）。
 - 交互式选择与 fzf 集成。
 
