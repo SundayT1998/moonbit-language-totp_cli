@@ -3,7 +3,7 @@
 - 状态：M0~M5 与 `otpauth` 已落地（SHA-1 / SHA-256 / SHA-512 + HMAC 泛化 + HOTP + TOTP + URI 解析）；M6 的错误收口随本版一并进行，M7 前提不成立（见第 8 节）
 - 关联：#2 分析规划实现
 - 目标读者：mpeek 实现者、后续维护者、申报书技术路线读者
-- 适用版本：mpeek v0.2.0 起
+- 适用版本：mpeek v0.2.0 起，当前发布 v0.3.0
 
 ## 1. 为什么自研
 
@@ -61,7 +61,7 @@ core/totp/            库根目录（不是独立 moon.mod，归属 mpeek 模块
 
 依赖方向严格单向，`totp → hotp → hmac → sha*`，`base32` 与其余包互不依赖，可在同一层并行开发。原语包不 import 上层，保证原语层可以独立发版。`otpauth` 是叶子包，**只允许** `otpauth → base32` / `otpauth → hotp`，禁止反向（#6 结论）。
 
-版本口径只有一条线：本库跟随 mpeek 的 `v0.2.0`（`moon.mod` 的 `version`），本文档不出现第二套序号。早先草稿里把 `otpauth` 标成「v1.1」的写法已删除，`otpauth` 就属于 v0.2 的交付内容；`docs/spec.md`、`README.mbt.md` 与 `core/totp/*/pkg.generated.mbti` 之间没有版本号差异。
+版本口径只有一条线：本库跟随 mpeek 的 `v0.3.0`（`moon.mod` 的 `version`），本文档不出现第二套序号。早先草稿里把 `otpauth` 标成「v1.1」的写法已删除，`otpauth` 属于 v0.2 的交付内容、随 v0.3.0 一并发布；`docs/spec.md`、`README.mbt.md` 与 `core/totp/*/pkg.generated.mbti` 之间没有版本号差异。
 
 包名与文件布局遵循项目约定：每个目录一个 `moon.pkg`，`xxx_test.mbt` 黑盒测试、`xxx_wbtest.mbt` 白盒测试，弃用 API 集中在 `deprecated.mbt`。
 

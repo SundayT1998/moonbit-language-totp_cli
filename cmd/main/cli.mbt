@@ -4,7 +4,7 @@
 
 ///|
 /// Reported by `mpeek version`; keep in sync with `moon.mod`.
-pub const VERSION : String = "0.2.0"
+pub const VERSION : String = "0.3.0"
 
 ///|
 /// The one place the help text lives, so every help path agrees.

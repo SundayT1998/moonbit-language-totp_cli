@@ -11,15 +11,15 @@
 
 name = "SundayT1998/mpeek"
 
-version = "0.2.0"
+version = "0.3.0"
 
 readme = "README.mbt.md"
 
-repository = ""
+repository = "https://github.com/SundayT1998/moonbit-language-totp_cli"
 
 license = "Apache-2.0"
 
-keywords = [ ]
+keywords = [ "totp", "otp", "cli", "2fa", "authenticator" ]
 
 preferred_target = "native"
 
