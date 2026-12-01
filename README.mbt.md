@@ -1,4 +1,4 @@
-# MPEEK — 终端里的一次性口令，瞥一眼就走
+# mpeek — 终端里的一次性口令，瞥一眼就走
 
 名字取自 MoonBit + peek（瞥一眼 / 偷瞄）——一次性口令这东西，本来就该是「瞥一眼就走」：打开、看一眼六位数字、关掉。不是要住进去的保险库，是随手一瞄。这个动作感也是最贴近日常使用的：你从来没打算在里面停留。
 
@@ -27,7 +27,7 @@ $ mpeek github
 从源码构建并安装：
 
 ```bash
-git clone https://github.com/Tangbuting/mpeek.git
+git clone https://github.com/SundayT1998/moonbit-language-totp_cli.git
 cd mpeek
 moon update
 moon build --release --target native
@@ -39,7 +39,7 @@ install -m 755 _build/native/release/build/cmd/main/main.exe ~/.local/bin/mpeek
 作为库依赖引入（如果你想在自己的 MoonBit 项目里复用口令计算逻辑）：
 
 ```bash
-moon add Tangbuting/mpeek@0.1.0
+moon add SundayT1998/mpeek
 ```
 
 ## 快速上手
@@ -96,7 +96,7 @@ mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 - 依赖系统时钟：机器时间偏差超过一个时间步（默认 30 秒）时口令会不匹配，校准时间即可。
 - 目前覆盖 TOTP、6 位数字、SHA-1；HOTP、SHA-256 / SHA-512、自定义位数与周期尚未实现。
 - 不提供自动填充、浏览器插件、云同步——这些不是「瞥一眼就走」的一部分，见下方路线图。
-- 项目处于 0.1.0 早期阶段，命令行选项与配置格式仍可能变动。
+- 项目处于早期阶段，命令行选项与配置格式仍可能变动。
 
 ## 路线图
 
