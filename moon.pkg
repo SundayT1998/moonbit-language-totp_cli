@@ -1,1 +1,5 @@
+// mpeek library: CLI argument parsing on top of the local TOTP packages.
 
+import {
+  "SundayT1998/mpeek/core/totp/hotp",
+}

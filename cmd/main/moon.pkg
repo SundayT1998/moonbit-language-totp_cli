@@ -1,5 +1,10 @@
-// import {
-//   "SundayT1998/mpeek" @lib,
-// }
+// mpeek executable: parses arguments, calls the library, writes numbers.
+
+import {
+  "SundayT1998/mpeek" @lib,
+  "SundayT1998/mpeek/core/totp/hotp",
+  "SundayT1998/mpeek/core/totp/totp",
+  "moonbitlang/core/env",
+}
 
 pkgtype(kind: "executable")

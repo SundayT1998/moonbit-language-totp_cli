@@ -1,25 +1,85 @@
 ///|
-/// RFC 6238 appendix B. The SHA-1 seed is the ASCII secret
-/// `12345678901234567890`, truncated to 20 bytes per algorithm where needed.
+/// RFC 6238 appendix B seed: the ASCII string `12345678901234567890` repeated
+/// and cut to the length each algorithm prescribes (20 / 32 / 64 bytes). Using
+/// the wrong length is the usual reason these vectors fail.
+fn rfc6238_seed(length : Int32) -> Bytes {
+  let seed : Bytes = b"12345678901234567890"
+  let mut out : Bytes = b""
+  while out.length() < length {
+    out = out + seed
+  }
+  out[:length].to_owned()
+}
+
+///|
+/// The six appendix B time steps, shared by the three algorithms.
+let rfc6238_times : Array[Int64] = [
+  59_000L, 1_111_111_109_000L, 1_111_111_111_000L, 1_234_567_890_000L, 2_000_000_000_000L,
+  20_000_000_000_000L,
+]
+
+///|
+/// RFC 6238 appendix B, SHA-1 (20-byte seed).
 test "RFC 6238 appendix B SHA-1" {
-  let secret : Bytes = b"12345678901234567890"
-  let cases : Array[(Int64, String)] = [
-    (59_000L, "94287082"),
-    (1_111_111_109_000L, "07081804"),
-    (1_111_111_111_000L, "14050471"),
-    (1_234_567_890_000L, "89005924"),
-    (2_000_000_000_000L, "69279037"),
-    (20_000_000_000_000L, "65353130"),
+  let secret = rfc6238_seed(20)
+  let expected : Array[String] = [
+    "94287082", "07081804", "14050471", "89005924", "69279037", "65353130",
   ]
   let config : @hotp.OtpConfig = {
     digits: 8,
     period: 30,
     algorithm: @hotp.Sha1,
   }
-  for pair in cases {
-    let (now_ms, expected) = pair
-    assert_eq(@totp.totp(secret, now_ms, config), expected)
+  for i in 0..<6 {
+    assert_eq(@totp.totp(secret, rfc6238_times[i], config), expected[i])
   }
+}
+
+///|
+/// RFC 6238 appendix B, SHA-256 (32-byte seed).
+test "RFC 6238 appendix B SHA-256" {
+  let secret = rfc6238_seed(32)
+  let expected : Array[String] = [
+    "46119246", "68084774", "67062674", "91819424", "90698825", "77737706",
+  ]
+  let config : @hotp.OtpConfig = {
+    digits: 8,
+    period: 30,
+    algorithm: @hotp.Sha256,
+  }
+  for i in 0..<6 {
+    assert_eq(@totp.totp(secret, rfc6238_times[i], config), expected[i])
+  }
+}
+
+///|
+/// RFC 6238 appendix B, SHA-512 (64-byte seed).
+test "RFC 6238 appendix B SHA-512" {
+  let secret = rfc6238_seed(64)
+  let expected : Array[String] = [
+    "90693936", "25091201", "99943326", "93441116", "38618901", "47863826",
+  ]
+  let config : @hotp.OtpConfig = {
+    digits: 8,
+    period: 30,
+    algorithm: @hotp.Sha512,
+  }
+  for i in 0..<6 {
+    assert_eq(@totp.totp(secret, rfc6238_times[i], config), expected[i])
+  }
+}
+
+///|
+/// The same 20-byte seed through the three algorithms must give three different
+/// codes, otherwise `config.algorithm` never reaches the digest.
+test "algorithms are dispatched, not ignored" {
+  let secret = rfc6238_seed(20)
+  let seen : Array[String] = []
+  for algorithm in [@hotp.Sha1, @hotp.Sha256, @hotp.Sha512] {
+    let config : @hotp.OtpConfig = { digits: 8, period: 30, algorithm, }
+    seen.push(@totp.totp(secret, 59_000L, config))
+  }
+  assert_eq(seen, ["94287082", "32247374", "69342147"])
 }
 
 ///|
@@ -124,54 +184,6 @@ test "verify rejects a negative window" {
     })
     is Err(@hotp.InvalidPeriod(-1)),
   )
-}
-
-///|
-/// RFC 6238 appendix B, SHA-256 and SHA-512 columns.
-///
-/// The seeds are the same digit string as the SHA-1 case, truncated to the
-/// digest's key size: 32 bytes for HMAC-SHA256, 64 bytes for HMAC-SHA512.
-test "RFC 6238 appendix B SHA-256" {
-  let seed = b"12345678901234567890123456789012"
-  let cases : Array[(Int64, String)] = [
-    (59_000L, "46119246"),
-    (1_111_111_109_000L, "68084774"),
-    (1_111_111_111_000L, "67062674"),
-    (1_234_567_890_000L, "91819424"),
-    (2_000_000_000_000L, "90698825"),
-    (20_000_000_000_000L, "77737706"),
-  ]
-  let config : @hotp.OtpConfig = {
-    digits: 8,
-    period: 30,
-    algorithm: @hotp.Sha256,
-  }
-  for pair in cases {
-    let (now_ms, expected) = pair
-    assert_eq(@totp.totp(seed, now_ms, config), expected)
-  }
-}
-
-///|
-test "RFC 6238 appendix B SHA-512" {
-  let seed = b"1234567890123456789012345678901234567890123456789012345678901234"
-  let cases : Array[(Int64, String)] = [
-    (59_000L, "90693936"),
-    (1_111_111_109_000L, "25091201"),
-    (1_111_111_111_000L, "99943326"),
-    (1_234_567_890_000L, "93441116"),
-    (2_000_000_000_000L, "38618901"),
-    (20_000_000_000_000L, "47863826"),
-  ]
-  let config : @hotp.OtpConfig = {
-    digits: 8,
-    period: 30,
-    algorithm: @hotp.Sha512,
-  }
-  for pair in cases {
-    let (now_ms, expected) = pair
-    assert_eq(@totp.totp(seed, now_ms, config), expected)
-  }
 }
 
 ///|

@@ -1,9 +1,20 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "SundayT1998/mpeek"
 
+import {
+  "SundayT1998/mpeek/core/totp/hotp",
+}
+
 // Values
+pub fn algorithm_name(@hotp.Algorithm) -> String
+
+pub fn parse_algorithm(String) -> @hotp.Algorithm raise UsageError
 
 // Errors
+pub(all) suberror UsageError {
+  UnknownAlgorithm(String)
+  MissingValue(String)
+}
 
 // Types and methods
 

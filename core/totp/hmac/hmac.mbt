@@ -72,8 +72,7 @@ fn pad_with(key : Bytes, block_size : Int32, pad : Int32) -> Bytes {
 ///
 /// `HMAC(K, m) = H((K' ^ opad) || H((K' ^ ipad) || m))`, where `K'` is the key
 /// reduced to the hash block size: hashed first when longer, zero padded when
-/// shorter.
-///
+/// shorter.///
 /// ```text
 /// hmac(Sha1, b"key", b"The quick brown fox jumps over the lazy dog")
 ///   == b"\xde\x7c\x9b\x85\xb8\xb7\x8a\xa6\xbc\x8a\x7c\x75\x71\x54\x0d\x7f\xa3\xb7\x5f\x4f"

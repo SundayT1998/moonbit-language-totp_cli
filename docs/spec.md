@@ -81,7 +81,7 @@ struct Account {
   secret: String        // Base32
   digits: Int           // 默认 6
   period: Int           // 默认 30
-  algorithm: Algorithm  // 默认 Sha1
+  algorithm: Algorithm  // Sha1 / Sha256 / Sha512，默认 Sha1
 }
 ```
 
@@ -89,7 +89,7 @@ TOTP（RFC 6238）计算步骤：
 
 1. 把 `secret` 按 Base32 解码为 HMAC 密钥。
 2. `counter = floor(now_ms / 1000 / period)`，编码为 8 字节大端整数。
-3. 对 counter 做 HMAC-SHA1。
+3. 按 `algorithm` 对 counter 做 HMAC（SHA-1 / SHA-256 / SHA-512）。
 4. 取 HMAC 结果最后一个字节的低 4 位作为偏移 `offset`，从 `offset` 开始取 4 字节并去掉最高位，得到 31 位整数。
 5. `code = value % 10^digits`，左补零到 `digits` 位。
 6. `remaining = period - (floor(now_ms / 1000) % period)`；整除时显示 `period` 而不是 `0`。
@@ -117,7 +117,9 @@ TOTP（RFC 6238）计算步骤：
 - `-q` 与 `--json` 互斥，同时使用属于用法错误。
 - 成功结果写 stdout，错误写 stderr；退出码 `0` 成功、`1` 运行时错误、`2` 用法错误。
 
-当前实现范围：默认 `6` 位、`30` 秒周期、SHA-1。README 的已知限制说明自定义位数与周期尚未实现；命令接受 `--digits`、`--period` 参数，但非默认值在 v0.1 不生效，应作为路线图项处理。
+`--algorithm`（别名 `-a`）接受 `sha1` / `sha256` / `sha512`，大小写不敏感；其他值属用法错误，退出码 `2`。
+
+当前实现范围：默认 `6` 位、`30` 秒周期、SHA-1，算法可切换为 SHA-256 / SHA-512。README 的已知限制说明自定义位数与周期尚未实现；命令接受 `--digits`、`--period` 参数，但非默认值在 v0.1 不生效，应作为路线图项处理。
 
 ## 6. 库 API（mpeek.mbt）
 
