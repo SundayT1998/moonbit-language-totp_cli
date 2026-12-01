@@ -185,3 +185,38 @@ test "verify rejects a negative window" {
     is Err(@hotp.InvalidPeriod(-1)),
   )
 }
+
+///|
+/// `totp_from_base32` must follow the configured algorithm, not stay on SHA-1.
+test "totp_from_base32 honours the algorithm" {
+  let sha256_seed_b32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA"
+  let config : @hotp.OtpConfig = {
+    digits: 8,
+    period: 30,
+    algorithm: @hotp.Sha256,
+  }
+  assert_eq(
+    @totp.totp_from_base32(sha256_seed_b32, 59_000L, config),
+    "46119246",
+  )
+}
+
+///|
+/// `verify` has to use the same algorithm as the code it checks.
+test "verify works with SHA-256 and SHA-512" {
+  let now_ms = 1_111_111_111_000L
+  let sha256_config : @hotp.OtpConfig = {
+    digits: 8,
+    period: 30,
+    algorithm: @hotp.Sha256,
+  }
+  let sha256_seed = b"12345678901234567890123456789012"
+  assert_true(@totp.verify("67062674", sha256_seed, now_ms, sha256_config) == 0)
+  let sha512_config : @hotp.OtpConfig = {
+    digits: 8,
+    period: 30,
+    algorithm: @hotp.Sha512,
+  }
+  let sha512_seed = b"1234567890123456789012345678901234567890123456789012345678901234"
+  assert_true(@totp.verify("99943326", sha512_seed, now_ms, sha512_config) == 0)
+}

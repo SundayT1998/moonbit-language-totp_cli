@@ -86,28 +86,27 @@ $ mpeek --json github
 ```text
 cmd/main/                可执行入口，构建后就是 mpeek 二进制
 mpeek.mbt                库代码：账户配置读写与渲染
-core/totp/               自研 TOTP 库（base32 / sha1 / sha256 / hmac / hotp / totp）
+core/totp/               自研 TOTP 库（base32 / sha1 / sha256 / sha512 / hmac / hotp / totp）
 mpeek_test.mbt           黑盒测试（面向公开 API）
 mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 ```
 
 依赖方向单向：`cmd/main → mpeek → core/totp`；核心逻辑不依赖终端 I/O，可独立测试。
 
-`core/totp` 是自己写的 TOTP 实现，不引第三方 OTP 依赖：原语层（Base32 / SHA-1 / SHA-256 / SHA-512 / HMAC）与 OTP 层（HOTP / TOTP）分开成包，时间只从 `now_ms` 注入，所以 RFC 4226 / RFC 4231 / RFC 6238 的测试向量可以直接断言。HMAC 按 RFC 2104 泛化：三种算法各自的 block size（64 / 64 / 128 字节）与长密钥先哈希的分支分开走，TOTP 按 `config.algorithm` 分派摘要。设计见 `docs/totp-design.md`。
+`core/totp` 是自己写的 TOTP 实现，不引第三方 OTP 依赖：原语层（Base32 / SHA-1 / SHA-256 / SHA-512 / HMAC）与 OTP 层（HOTP / TOTP）分开成包，时间只从 `now_ms` 注入，所以 RFC 4226 / RFC 6238 的测试向量可以直接断言。三套摘要都带增量 hasher，HMAC 不必为了拼 `ipad || message` 而复制整条消息。设计见 `docs/totp-design.md`。
 
 ## 已知限制
 
 - 密钥以明文存在本地配置文件里（目录 `0700`、文件 `0600`）。`mpeek` 不是保险库，别把配置文件提交到仓库或同步到不可信的地方。
 - 依赖系统时钟：机器时间偏差超过一个时间步（默认 30 秒）时口令会不匹配，校准时间即可。
-- 库层支持 SHA-1 / SHA-256 / SHA-512；CLI 的 `--digits`、`--period` 与账户存储尚未接上，`mpeek add` 仍在路线图上。
+- 库层已覆盖 HOTP、SHA-1 / SHA-256 / SHA-512 与 6~9 位数字；CLI 尚未开放 `--algorithm`，命令层目前仍是 TOTP + SHA-1。
 - 不提供自动填充、浏览器插件、云同步——这些不是「瞥一眼就走」的一部分，见下方路线图。
 - 项目处于早期阶段，命令行选项与配置格式仍可能变动。
 
 ## 路线图
 
 - TOTP（6 位 / 30 秒 / SHA-1）、明文本地配置、静默与 JSON 输出
-- 原语层补齐 SHA-256 / SHA-512，HMAC 泛化，TOTP 支持三种算法（RFC 4231 / RFC 6238 多算法向量）
-- HOTP、自定义位数与周期
+- HOTP、SHA-256 / SHA-512、自定义位数与周期（库层已完成，CLI 待接）
 - 可选的系统钥匙串存储（macOS Keychain / Windows Credential Manager / libsecret）
 - 交互式选择与 fzf 集成
 

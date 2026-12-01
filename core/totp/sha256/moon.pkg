@@ -1,1 +1,1 @@
-// SHA-256 and SHA-512 compression functions and one-shot digests. No dependencies.
+// FIPS 180-4 SHA-256, one-shot and incremental. No dependencies.

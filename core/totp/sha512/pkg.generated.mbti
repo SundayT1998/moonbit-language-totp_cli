@@ -1,0 +1,22 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "SundayT1998/mpeek/core/totp/sha512"
+
+// Values
+pub fn sha512(Bytes) -> Bytes
+
+// Errors
+
+// Types and methods
+pub(all) struct Sha512Hasher {
+  mut state : FixedArray[UInt64]
+  mut buffer : FixedArray[Byte]
+  mut buffered : Int32
+  mut total_bytes : Int64
+}
+pub fn Sha512Hasher::finalize(Self) -> Bytes
+pub fn Sha512Hasher::new() -> Self
+pub fn Sha512Hasher::update(Self, Bytes) -> Unit
+
+// Type aliases
+
+// Traits

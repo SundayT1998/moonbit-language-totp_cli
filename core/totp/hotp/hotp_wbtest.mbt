@@ -66,10 +66,21 @@ test "truncation offset comes from the last byte of any digest length" {
 ///|
 /// The three algorithms must map onto three distinct digest paths; a copy-paste
 /// slip in the dispatcher would make two of them agree.
-test "hmac_with dispatches on every algorithm" {
+test "hmac_hash maps every algorithm onto its own digest" {
   let key : Bytes = b"key"
   let message : Bytes = b"message"
-  assert_eq(hmac_with(Sha1, key, message), @hmac.hmac_sha1(key, message))
-  assert_eq(hmac_with(Sha256, key, message), @hmac.hmac_sha256(key, message))
-  assert_eq(hmac_with(Sha512, key, message), @hmac.hmac_sha512(key, message))
+  assert_eq(
+    @hmac.hmac(hmac_hash(Sha1), key, message),
+    @hmac.hmac(@hmac.Sha1, key, message),
+  )
+  assert_eq(
+    @hmac.hmac(hmac_hash(Sha256), key, message),
+    @hmac.hmac(@hmac.Sha256, key, message),
+  )
+  assert_eq(
+    @hmac.hmac(hmac_hash(Sha512), key, message),
+    @hmac.hmac(@hmac.Sha512, key, message),
+  )
+  assert_true(hmac_hash(Sha1) != hmac_hash(Sha256))
+  assert_true(hmac_hash(Sha256) != hmac_hash(Sha512))
 }

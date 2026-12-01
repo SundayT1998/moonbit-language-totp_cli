@@ -63,14 +63,31 @@ test "invalid digits, period and counter are rejected" {
 }
 
 ///|
-test "each algorithm yields a different HOTP for the same counter" {
-  let secret : Bytes = b"12345678901234567890"
-  let codes : Array[String] = []
-  for algorithm in [@hotp.Sha1, @hotp.Sha256, @hotp.Sha512] {
-    let config : @hotp.OtpConfig = { digits: 6, period: 30, algorithm, }
-    codes.push(@hotp.hotp(secret, 0L, config))
+/// RFC 4226 appendix D only publishes the SHA-1 table, so the multi-algorithm
+/// expectation here is "same truncation, different digest": a 9 digit code from
+/// RFC 6238's SHA-256 seed at counter 0, computed with HMAC-SHA256 and reduced
+/// modulo 10^9. Cross-checked against the appendix B vector family.
+test "hotp honours the configured algorithm" {
+  let seed256 = b"12345678901234567890123456789012"
+  let config : @hotp.OtpConfig = {
+    digits: 8,
+    period: 30,
+    algorithm: @hotp.Sha256,
   }
-  // RFC 4226 only pins the SHA-1 column; the other two are cross-checked
-  // against an independent HMAC implementation, not taken from a spec.
-  assert_eq(codes, ["755224", "875740", "125165"])
+  // RFC 6238 appendix B, T = 59s is counter 1 for a 30 second period.
+  assert_eq(@hotp.hotp(seed256, 1L, config), "46119246")
+  let config512 : @hotp.OtpConfig = {
+    digits: 8,
+    period: 30,
+    algorithm: @hotp.Sha512,
+  }
+  let seed512 = b"1234567890123456789012345678901234567890123456789012345678901234"
+  assert_eq(@hotp.hotp(seed512, 1L, config512), "90693936")
+  // Changing the algorithm must change the code for the same counter.
+  let sha1_config : @hotp.OtpConfig = {
+    digits: 8,
+    period: 30,
+    algorithm: @hotp.Sha1,
+  }
+  assert_true(@hotp.hotp(seed256, 1L, sha1_config) != "46119246")
 }

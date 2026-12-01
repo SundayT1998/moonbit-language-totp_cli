@@ -23,8 +23,9 @@ pub(all) suberror OtpError {
 ///|
 /// Hash algorithm used to derive the HMAC digest.
 ///
-/// Adding a variant widens `Algorithm` but does not break existing callers:
-/// this is the only `match` on it in the whole module.
+/// The RFC 6238 trio: SHA-1 (the interop default, and the one every authenticator
+/// app supports), SHA-256 and SHA-512. The variant maps onto
+/// `@hmac.HashFunction` inside `hotp`, so the digest layer stays unaware of OTP.
 #derive(Eq, Debug)
 pub(all) enum Algorithm {
   Sha1
@@ -33,15 +34,12 @@ pub(all) enum Algorithm {
 }
 
 ///|
-/// HMAC the 8-byte counter with the digest selected by `algorithm`.
-///
-/// `dynamic_truncate` only looks at the last byte's low nibble, so the digest
-/// length (20 / 32 / 64 bytes) needs no special handling here.
-fn hmac_with(algorithm : Algorithm, secret : Bytes, message : Bytes) -> Bytes {
+/// Bridge to the primitive layer's hash selector.
+fn hmac_hash(algorithm : Algorithm) -> @hmac.HashFunction {
   match algorithm {
-    Sha1 => @hmac.hmac_sha1(secret, message)
-    Sha256 => @hmac.hmac_sha256(secret, message)
-    Sha512 => @hmac.hmac_sha512(secret, message)
+    Sha1 => @hmac.Sha1
+    Sha256 => @hmac.Sha256
+    Sha512 => @hmac.Sha512
   }
 }
 
@@ -128,7 +126,7 @@ pub fn hotp(
     let byte = ((counter.reinterpret_as_uint64() >> shift) & 0xFFUL).to_byte()
     message = message + Bytes::from_array([byte])
   }
-  let digest = hmac_with(config.algorithm, secret, message)
+  let digest = @hmac.hmac(hmac_hash(config.algorithm), secret, message)
   let truncated = dynamic_truncate(digest)
   let code = truncated.reinterpret_as_int().to_int64() %
     digit_modulus(config.digits)

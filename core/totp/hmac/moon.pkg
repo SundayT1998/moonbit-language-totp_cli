@@ -1,11 +1,7 @@
-// RFC 2104 HMAC over SHA-1, SHA-256 and SHA-512.
+// RFC 2104 HMAC over the SHA-1 / SHA-256 / SHA-512 digests.
 
 import {
   "SundayT1998/mpeek/core/totp/sha1" @sha1_impl,
   "SundayT1998/mpeek/core/totp/sha256" @sha256_impl,
+  "SundayT1998/mpeek/core/totp/sha512" @sha512_impl,
 }
-
-import {
-  "SundayT1998/mpeek/core/totp/sha1" @sha1_impl,
-  "SundayT1998/mpeek/core/totp/sha256" @sha256_impl,
-} for "wbtest"

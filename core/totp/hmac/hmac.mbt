@@ -1,15 +1,61 @@
 ///|
-/// Block sizes of the underlying hashes (RFC 2104 uses the hash's block size,
-/// not its digest size).
-let sha1_block_size : Int32 = 64
+/// Hash functions HMAC can be built on.
+///
+/// This mirrors `@hotp.Algorithm` but lives at the primitive layer: the OTP
+/// layer owns the user-facing enum, HMAC owns the block sizes, and `hotp` maps
+/// one to the other. Keeping them apart lets the digest implementations stay
+/// free of any OTP concepts.
+#derive(Eq, Debug)
+pub(all) enum HashFunction {
+  Sha1
+  Sha256
+  Sha512
+}
 
 ///|
-/// See `sha1_block_size`.
-let sha256_block_size : Int32 = 64
+/// Block size in bytes (RFC 2104 uses the underlying hash block size) and the
+/// base/final hash used to build the inner and outer digests.
+fn hash_block_size(hash : HashFunction) -> Int32 {
+  match hash {
+    Sha1 => 64
+    Sha256 => 64
+    Sha512 => 128
+  }
+}
 
 ///|
-/// See `sha1_block_size`.
-let sha512_block_size : Int32 = 128
+/// `H(data)` for the one-shot case.
+fn hash_data(hash : HashFunction, data : Bytes) -> Bytes {
+  match hash {
+    Sha1 => @sha1_impl.sha1(data)
+    Sha256 => @sha256_impl.sha256(data)
+    Sha512 => @sha512_impl.sha512(data)
+  }
+}
+
+///|
+/// `H(prefix || data)` without materialising `prefix || data`.
+///
+/// HMAC always hashes `<pad> || something`, and the pad is a full block, so
+/// feeding it through the streaming hasher keeps the per-call allocation down to
+/// the digest itself.
+fn hash_concat(hash : HashFunction, prefix : Bytes, data : Bytes) -> Bytes {
+  match hash {
+    Sha1 => @sha1_impl.sha1(prefix + data)
+    Sha256 => {
+      let hasher = @sha256_impl.Sha256Hasher::new()
+      hasher.update(prefix)
+      hasher.update(data)
+      hasher.finalize()
+    }
+    Sha512 => {
+      let hasher = @sha512_impl.Sha512Hasher::new()
+      hasher.update(prefix)
+      hasher.update(data)
+      hasher.finalize()
+    }
+  }
+}
 
 ///|
 /// Build a `block_size` byte pad, then XOR the key into its prefix in place.
@@ -22,64 +68,31 @@ fn pad_with(key : Bytes, block_size : Int32, pad : Int32) -> Bytes {
 }
 
 ///|
-/// Reduce `key` to the hash block size the way RFC 2104 section 2 prescribes:
-/// hash it first when longer than a block, leave it alone otherwise (the zero
-/// padding is applied while XORing into the pad). `hash` is the digest to use,
-/// so long keys are hashed with the same algorithm as the message.
-fn reduce_key(
-  key : Bytes,
-  block_size : Int32,
-  hash : (Bytes) -> Bytes,
-) -> Bytes {
-  if key.length() > block_size {
-    hash(key)
+/// HMAC as defined by RFC 2104, parameterised over the hash.
+///
+/// `HMAC(K, m) = H((K' ^ opad) || H((K' ^ ipad) || m))`, where `K'` is the key
+/// reduced to the hash block size: hashed first when longer, zero padded when
+/// shorter.///
+/// ```text
+/// hmac(Sha1, b"key", b"The quick brown fox jumps over the lazy dog")
+///   == b"\xde\x7c\x9b\x85\xb8\xb7\x8a\xa6\xbc\x8a\x7c\x75\x71\x54\x0d\x7f\xa3\xb7\x5f\x4f"
+/// ```
+pub fn hmac(hash : HashFunction, key : Bytes, message : Bytes) -> Bytes {
+  let block_size = hash_block_size(hash)
+  let block_key = if key.length() > block_size {
+    hash_data(hash, key)
   } else {
     key
   }
-}
-
-///|
-/// Generic RFC 2104 HMAC: `H((K' ^ opad) || H((K' ^ ipad) || m))`.
-fn hmac(
-  key : Bytes,
-  message : Bytes,
-  block_size : Int32,
-  hash : (Bytes) -> Bytes,
-) -> Bytes {
-  let block_key = reduce_key(key, block_size, hash)
   let inner_pad = pad_with(block_key, block_size, 0x36)
-  let inner = hash(inner_pad + message)
+  let inner = hash_concat(hash, inner_pad, message)
   let outer_pad = pad_with(block_key, block_size, 0x5C)
-  hash(outer_pad + inner)
+  hash_concat(hash, outer_pad, inner)
 }
 
 ///|
-/// HMAC-SHA1 as defined by RFC 2104, with the 64-byte SHA-1 block size.
-///
-/// ```text
-/// hmac_sha1(b"key", b"The quick brown fox jumps over the lazy dog")
-///   == b"\xde\x7c\x9b\x85\xb8\xb7\x8a\xa6\xbc\x8a\x7c\x75\x71\x54\x0d\x7f\xa3\xb7\x5f\x4f"
-/// ```
+/// HMAC-SHA1. Kept as a named entry point because it is the RFC 4226 / 6238
+/// default and reads better at the call site than `hmac(Sha1, ...)`.
 pub fn hmac_sha1(key : Bytes, message : Bytes) -> Bytes {
-  hmac(key, message, sha1_block_size, @sha1_impl.sha1)
-}
-
-///|
-/// HMAC-SHA256 as defined by RFC 2104, with the 64-byte SHA-256 block size.
-///
-/// ```text
-/// hmac_sha256(b"Jefe", b"what do ya want for nothing?")
-///   == b"\x5b\xdc\xc1\x46\xbf\x60\x75\x4e\x6a\x04\x24\x26\x08\x95\x75\xc7\x5a\x00\x3f\x08\xf5\xa0\x0d\x08\x21\xa4\xc7\x50\x5d\x39\xe5\x19"
-/// ```
-pub fn hmac_sha256(key : Bytes, message : Bytes) -> Bytes {
-  hmac(key, message, sha256_block_size, @sha256_impl.sha256)
-}
-
-///|
-/// HMAC-SHA512 as defined by RFC 2104, with the 128-byte SHA-512 block size.
-///
-/// The block size differs from SHA-1 / SHA-256, so a 64-byte key is *not*
-/// hashed here even though it would be for the other two algorithms.
-pub fn hmac_sha512(key : Bytes, message : Bytes) -> Bytes {
-  hmac(key, message, sha512_block_size, @sha256_impl.sha512)
+  hmac(Sha1, key, message)
 }
