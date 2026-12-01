@@ -1,12 +1,24 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "SundayT1998/mpeek/core/totp/hmac"
 
+import {
+  "moonbitlang/core/debug",
+}
+
 // Values
+pub fn hmac(HashFunction, Bytes, Bytes) -> Bytes
+
 pub fn hmac_sha1(Bytes, Bytes) -> Bytes
 
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum HashFunction {
+  Sha1
+  Sha256
+  Sha512
+}
 
 // Type aliases
 

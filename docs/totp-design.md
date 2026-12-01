@@ -1,6 +1,6 @@
 # 自研 TOTP 库设计与规划（totp 包）
 
-- 状态：设计稿（v1），未开始编码
+- 状态：M0~M5 已落地（SHA-1 / SHA-256 / SHA-512 + HMAC 泛化 + HOTP + TOTP），M6 / M7 待做
 - 关联：#2 分析规划实现
 - 目标读者：mpeek 实现者、后续维护者、申报书技术路线读者
 - 适用版本：mpeek v0.2.0 起
@@ -50,8 +50,9 @@
 ```text
 core/totp/            库根目录（不是独立 moon.mod，归属 mpeek 模块）
 - sha1/               SHA-1 压缩函数与一次摘要，无依赖
-- sha256/             SHA-256 / SHA-512（M5），无依赖
-- hmac/               RFC 2104 HMAC，当前特化到 SHA-1，依赖 sha1
+- sha256/             SHA-256 一次摘要 + 增量 hasher，无依赖
+- sha512/             SHA-512 一次摘要 + 增量 hasher，无依赖
+- hmac/               RFC 2104 HMAC，泛化到 SHA-1 / SHA-256 / SHA-512，依赖 sha1 / sha256 / sha512
 - base32/             RFC 4648 Base32 编解码，无依赖
 - hotp/               RFC 4226 HOTP + OtpConfig / OtpError，依赖 hmac
 - totp/               RFC 6238 TOTP，依赖 hotp
@@ -79,22 +80,32 @@ pub fn decode_lenient(s : String) -> Result[Bytes, Base32Error] // 容忍输入�
 pub fn sha1(data : Bytes) -> Bytes                           // 20 字节
 pub fn sha1_string(s : String) -> Bytes
 
-// sha256
+// sha256（增量 hasher 用于 HMAC 的 ipad/opad || msg，避免拼接大消息）
 pub fn sha256(data : Bytes) -> Bytes                         // 32 字节
+pub fn Sha256Hasher::new() -> Sha256Hasher
+pub fn Sha256Hasher::update(Self, Bytes) -> Unit
+pub fn Sha256Hasher::finalize(Self) -> Bytes
+
+// sha512
 pub fn sha512(data : Bytes) -> Bytes                         // 64 字节
+pub fn Sha512Hasher::new() -> Sha512Hasher
+pub fn Sha512Hasher::update(Self, Bytes) -> Unit
+pub fn Sha512Hasher::finalize(Self) -> Bytes
 
 // hmac
-pub fn hmac_sha1(key : Bytes, msg : Bytes) -> Bytes
-pub fn hmac_sha256(key : Bytes, msg : Bytes) -> Bytes
-pub fn hmac_sha512(key : Bytes, msg : Bytes) -> Bytes
+pub(all) enum HashFunction { Sha1, Sha256, Sha512 }
+pub fn hmac(hash : HashFunction, key : Bytes, msg : Bytes) -> Bytes
+pub fn hmac_sha1(key : Bytes, msg : Bytes) -> Bytes          // RFC 4226 / 6238 默认值的别名
 ```
+
+实际落地与草案的唯一差异：没有把 `hmac_sha256` / `hmac_sha512` 也各开一个具名函数。三个入口只是把 `HashFunction` 写死在第一参数上，多两个具名别名收益不抵噪音；SHA-1 保留别名，因为它是最常用的一行读法。
 
 ### 4.2 OTP 层
 
 `OtpConfig` 与 `OtpError` 定义在 `core/totp/hotp`（HOTP 与 TOTP 共用同一份参数与错误），`totp` 包直接复用，`totp` / `hotp` 之外的调用方 import 一次即可。
 
 ```text
-pub(all) enum Algorithm { Sha1 }   // Sha256 / Sha512 见 M5
+pub(all) enum Algorithm { Sha1, Sha256, Sha512 }
 
 pub(all) struct OtpConfig {
   digits : Int        // 6..=9，默认 6
@@ -190,7 +201,7 @@ pub suberror OtpError {
 
 ### 7.1 原语层（白盒为主）
 
-- `sha1` / `sha256` / `sha512`：NIST 官方短向量 + 空串 + 跨 block 边界长度（55、56、63、64、65、119、120、128 字节）。
+- `sha1` / `sha256` / `sha512`：NIST 官方短向量 + 空串 + 跨 block 边界长度（55、56、63、64、65、111、112、119、120、127、128、129 字节）。SHA-256 的 padding 边界是 56 mod 64，SHA-512 是 112 mod 128，两者都要在「刚好放不下长度字段」的 56/112 字节上单独断言。
 - `hmac`：RFC 2202（HMAC-SHA1）与 RFC 4231（HMAC-SHA256/512）全部向量。
 - `base32`：RFC 4648 §10 测试向量；再补 0/1/2/3 字节的边界长度；解码非法字符、非法长度、缺省填充。
 
@@ -220,7 +231,7 @@ pub suberror OtpError {
 | M2（1 天） | `hmac`（SHA-1） | RFC 2202 全绿 |
 | M3（1.5 天） | `hotp` + 动态截断 | RFC 4226 附录 D 全绿 |
 | M4（1 天） | `totp` + `totp_step` + `totp_remaining` | RFC 6238 附录 B（SHA-1）全绿 |
-| M5（1.5 天） | `sha256` / `sha512` + HMAC 泛化 | RFC 4231、RFC 6238 SHA-256/512 全绿 |
+| M5（1.5 天） | `sha256` / `sha512` + HMAC 泛化 | RFC 4231、RFC 6238 SHA-256/512 全绿 ✅ |
 | M6（1 天） | 错误类型收口、`verify`、文档与 `.mbti` 整理 | `moon doc` 可读，覆盖率达标 |
 | M7（1 天） | mpeek 切换到本地包、删掉对 `moon_otp` 的引用 | `mpeek` 端到端行为不变 |
 | M8（可选，1~2 天） | `otpauth` 解析、`moon publish` | 模块可被 `moon add` 拉取 |

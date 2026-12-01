@@ -23,11 +23,24 @@ pub(all) suberror OtpError {
 ///|
 /// Hash algorithm used to derive the HMAC digest.
 ///
-/// Only SHA-1 is implemented so far; the enum exists so call sites do not have
-/// to change when SHA-256 / SHA-512 land.
+/// The RFC 6238 trio: SHA-1 (the interop default, and the one every authenticator
+/// app supports), SHA-256 and SHA-512. The variant maps onto
+/// `@hmac.HashFunction` inside `hotp`, so the digest layer stays unaware of OTP.
 #derive(Eq, Debug)
 pub(all) enum Algorithm {
   Sha1
+  Sha256
+  Sha512
+}
+
+///|
+/// Bridge to the primitive layer's hash selector.
+fn hmac_hash(algorithm : Algorithm) -> @hmac.HashFunction {
+  match algorithm {
+    Sha1 => @hmac.Sha1
+    Sha256 => @hmac.Sha256
+    Sha512 => @hmac.Sha512
+  }
 }
 
 ///|
@@ -113,7 +126,7 @@ pub fn hotp(
     let byte = ((counter.reinterpret_as_uint64() >> shift) & 0xFFUL).to_byte()
     message = message + Bytes::from_array([byte])
   }
-  let digest = @hmac.hmac_sha1(secret, message)
+  let digest = @hmac.hmac(hmac_hash(config.algorithm), secret, message)
   let truncated = dynamic_truncate(digest)
   let code = truncated.reinterpret_as_int().to_int64() %
     digit_modulus(config.digits)
