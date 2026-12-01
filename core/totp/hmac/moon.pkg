@@ -1,0 +1,5 @@
+// RFC 2104 HMAC, currently specialised to SHA-1.
+
+import {
+  "SundayT1998/mpeek/core/totp/sha1" @sha1_impl,
+}

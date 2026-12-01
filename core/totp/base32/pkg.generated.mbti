@@ -1,0 +1,21 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "SundayT1998/mpeek/core/totp/base32"
+
+// Values
+pub fn decode(String) -> Result[Bytes, Base32Error]
+
+pub fn encode(Bytes) -> String
+
+pub fn encode_with_padding(Bytes) -> String
+
+// Errors
+pub(all) suberror Base32Error {
+  InvalidChar(Char, Int32)
+  InvalidLength(Int32)
+}
+
+// Types and methods
+
+// Type aliases
+
+// Traits

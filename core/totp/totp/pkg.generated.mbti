@@ -1,0 +1,25 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "SundayT1998/mpeek/core/totp/totp"
+
+import {
+  "SundayT1998/mpeek/core/totp/hotp",
+}
+
+// Values
+pub fn totp(Bytes, Int64, @hotp.OtpConfig) -> String raise @hotp.OtpError
+
+pub fn totp_from_base32(String, Int64, @hotp.OtpConfig) -> String raise @hotp.OtpError
+
+pub fn totp_remaining(Int64, Int32) -> Int32 raise @hotp.OtpError
+
+pub fn totp_step(Int64, Int32) -> Int64 raise @hotp.OtpError
+
+pub fn verify(String, Bytes, Int64, @hotp.OtpConfig, window? : Int32) -> Int32 raise @hotp.OtpError
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits
