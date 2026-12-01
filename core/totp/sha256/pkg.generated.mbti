@@ -1,0 +1,22 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "SundayT1998/mpeek/core/totp/sha256"
+
+// Values
+pub fn sha256(Bytes) -> Bytes
+
+// Errors
+
+// Types and methods
+pub(all) struct Sha256Hasher {
+  mut state : FixedArray[UInt32]
+  mut buffer : FixedArray[Byte]
+  mut buffered : Int32
+  mut total_bytes : Int64
+}
+pub fn Sha256Hasher::finalize(Self) -> Bytes
+pub fn Sha256Hasher::new() -> Self
+pub fn Sha256Hasher::update(Self, Bytes) -> Unit
+
+// Type aliases
+
+// Traits

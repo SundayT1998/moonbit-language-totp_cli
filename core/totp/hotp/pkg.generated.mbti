@@ -25,6 +25,8 @@ pub(all) suberror OtpError {
 #derive(Eq, @debug.Debug)
 pub(all) enum Algorithm {
   Sha1
+  Sha256
+  Sha512
 }
 
 #derive(Eq, @debug.Debug)
