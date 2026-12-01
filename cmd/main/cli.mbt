@@ -8,7 +8,7 @@ pub const VERSION : String = "0.2.0"
 
 ///|
 /// The one place the help text lives, so every help path agrees.
-pub const USAGE : String = "mpeek — 终端里的一次性口令，瞥一眼就走\n\n用法：\n  mpeek                         列出全部账户与当前口令\n  mpeek <name>                  只打印该账户的口令\n  mpeek list | ls               只列账户名与 issuer，不显示口令\n  mpeek add <name> <secret>     录入 base32 密钥\n  mpeek rm <name>               删除账户（别名 remove）\n  mpeek help | version          帮助 / 版本号\n\n选项：\n  -q, --quiet                   只输出数字\n  -j, --json                    输出 JSON，含 code 与 remaining\n  -a, --algorithm <name>        sha1 / sha256 / sha512，默认 sha1\n      --digits <6..9>           口令位数，默认 6\n      --period <1..86400>       时间步长，单位秒，默认 30\n      --issuer <text>           账户的 issuer\n  -h, --help                    显示本帮助\n      --version                 显示版本号\n\n配置文件：$XDG_CONFIG_HOME/mpeek/accounts.toml，\n         缺省 ~/.config/mpeek/accounts.toml（Windows: %APPDATA%\\mpeek\\accounts.toml）\n"
+pub const USAGE : String = "mpeek — 终端里的一次性口令，瞥一眼就走\n\n用法：\n  mpeek                         列出全部账户与当前口令\n  mpeek <name>                  只打印该账户的口令\n  mpeek list | ls               只列账户名与 issuer，不显示口令\n  mpeek add <name> <secret>     录入 base32 密钥\n  mpeek rm <name>               删除账户（别名 remove）\n  mpeek help | version          帮助 / 版本号\n\n选项：\n  -q, --quiet                   只输出数字\n  -c, --copy                    把口令放进系统剪贴板（不打印数字）\n  -j, --json                    输出 JSON，含 code 与 remaining\n  -a, --algorithm <name>        sha1 / sha256 / sha512，默认 sha1\n      --digits <6..9>           口令位数，默认 6\n      --period <1..86400>       时间步长，单位秒，默认 30\n      --issuer <text>           账户的 issuer\n  -h, --help                    显示本帮助\n      --version                 显示版本号\n\n配置文件：$XDG_CONFIG_HOME/mpeek/accounts.toml，\n         缺省 ~/.config/mpeek/accounts.toml（Windows: %APPDATA%\\mpeek\\accounts.toml）\n"
 
 ///|
 /// Printed instead of an empty table, so a fresh install says what to do.
@@ -29,11 +29,42 @@ pub enum Command {
 /// Output shape and account defaults collected from the flags.
 pub struct Flags {
   quiet : Bool
+  copy : Bool
   json : Bool
   issuer : String
   digits : Int32
   period : Int32
   algorithm : @hotp.Algorithm
+}
+
+///|
+/// The one platform capability the CLI needs: putting text on the clipboard.
+///
+/// Injected rather than imported so `cmd/main`'s tests run without a display,
+/// and so `execute` stays a pure function of its arguments.
+pub struct CopyBackend {
+  /// Write text to the system clipboard, or explain why it could not.
+  write : (String) -> Result[Unit, String] noraise
+  /// Whether anything can be written at all, phrased as a ready-to-print
+  /// sentence. Checked *before* a code is computed, so `--copy` on a headless
+  /// box does not print a fresh (and already wasted) code.
+  probe : () -> Result[Unit, String] noraise
+}
+
+///|
+/// A `CopyBackend` that always succeeds, used by the tests.
+pub fn memory_copy() -> (CopyBackend, Array[String]) {
+  let written : Array[String] = []
+  (
+    {
+      write: fn(text) {
+        written.push(text)
+        Ok(())
+      },
+      probe: fn() { Ok(()) },
+    },
+    written,
+  )
 }
 
 ///|
@@ -51,12 +82,21 @@ pub async fn run(
   args : Array[String],
   now_ms : Int64,
   store : @lib.FileStore,
+  clipboard : CopyBackend,
 ) -> (String, Int32) {
   let command = parse_command(args) catch {
     Usage(message) => return (message + "\n", 2)
     _ => return ("mpeek: 参数解析失败\n", 2)
   }
-  let text = execute(command, now_ms, store) catch {
+  // `--copy` 的可用性先判：图形会话不通时就别算了——算出来的口令反正也用不上，
+  // 打印出来还会多一次曝光。
+  if wants_copy(command) {
+    match (clipboard.probe)() {
+      Ok(_) => ()
+      Err(message) => return (message + "\n", 1)
+    }
+  }
+  let text = execute(command, now_ms, store, clipboard) catch {
     Usage(message) => return (message + "\n", 2)
     Runtime(message) => return (message + "\n", 1)
     @lib.ConfigError::Parse(message, line) =>
@@ -86,6 +126,7 @@ async fn execute(
   command : Command,
   now_ms : Int64,
   store : @lib.FileStore,
+  clipboard : CopyBackend,
 ) -> String {
   match command {
     Help => USAGE
@@ -117,7 +158,14 @@ async fn execute(
           } else {
             // The spec asks for the bare code and one newline, `-q` or not:
             // the quiet flag only changes the multi-account views.
-            @lib.account_code(account, now_ms) + "\n"
+            let code = @lib.account_code(account, now_ms)
+            if flags.copy {
+              // Copy the digits, not the 3+3 grouping: a paste target wants the
+              // exact string the site expects.
+              copy_code(clipboard, account.name, code)
+            } else {
+              code + "\n"
+            }
           }
         }
       }
@@ -149,6 +197,38 @@ async fn execute(
 }
 
 ///|
+/// Whether the parsed command is going to write to the clipboard.
+///
+/// Only `mpeek <name> --copy` does: `--copy` alongside a view that prints a
+/// table has no single code to copy, and the parser rejects that combination
+/// instead of silently ignoring the flag.
+fn wants_copy(command : Command) -> Bool {
+  match command {
+    Show(flags, Some(_)) => flags.copy
+    _ => false
+  }
+}
+
+///|
+/// Put `code` on the clipboard and return the confirmation line.
+///
+/// The code is *not* printed: `--copy` exists for the `mpeek github && paste`
+/// flow, and echoing the digits would leave them in the scrollback the user was
+/// trying to avoid. The one confirmation line names the account instead, so a
+/// terminal shortcut bound to `mpeek <name> --copy` still shows that it ran.
+fn copy_code(
+  clipboard : CopyBackend,
+  name : String,
+  code : String,
+) -> String raise CliError {
+  match (clipboard.write)(code) {
+    Ok(_) => ()
+    Err(message) => raise Runtime("mpeek: \{message}")
+  }
+  "已复制 \{name} 的口令到剪贴板\n"
+}
+
+///|
 /// Accounts on disk, with a missing config treated as "none yet".
 async fn load(store : @lib.FileStore) -> Array[@lib.Account] {
   @lib.load_accounts(store, config_path()) catch {
@@ -162,6 +242,7 @@ async fn load(store : @lib.FileStore) -> Array[@lib.Account] {
 fn parse_command(args : Array[String]) -> Command raise CliError {
   let mut flags : Flags = {
     quiet: false,
+    copy: false,
     json: false,
     issuer: "",
     digits: 6,
@@ -175,6 +256,7 @@ fn parse_command(args : Array[String]) -> Command raise CliError {
     index = index + 1
     match arg {
       "-q" | "--quiet" => flags = { ..flags, quiet: true, }
+      "-c" | "--copy" => flags = { ..flags, copy: true, }
       "-j" | "--json" => flags = { ..flags, json: true, }
       "-h" | "--help" => return Help
       "--version" => return Version
@@ -219,11 +301,20 @@ fn parse_command(args : Array[String]) -> Command raise CliError {
   if flags.quiet && flags.json {
     raise Usage("mpeek: -q 与 --json 不能同时使用")
   }
+  if flags.copy && flags.json {
+    raise Usage("mpeek: --copy 与 --json 不能同时使用")
+  }
   match positional {
-    [] => Show(flags, None)
+    [] => {
+      reject_copy(flags, "列出全部账户")
+      Show(flags, None)
+    }
     ["help"] => Help
     ["version"] => Version
-    ["list" | "ls"] => List(flags)
+    ["list" | "ls"] => {
+      reject_copy(flags, "list")
+      List(flags)
+    }
     ["add", name, secret, .. rest] => {
       if rest.length() > 0 {
         raise Usage("mpeek: 用法 mpeek add <name> <secret>")
@@ -237,6 +328,18 @@ fn parse_command(args : Array[String]) -> Command raise CliError {
     ["rm" | "remove", name, ..] => Remove(name)
     [name] => Show(flags, Some(name))
     _ => raise Usage("mpeek: 参数太多，试试 mpeek help")
+  }
+}
+
+///|
+/// `--copy` only makes sense when there is exactly one code to copy, so the
+/// table views and `list` refuse it rather than pick a row on the user's
+/// behalf. `mpeek <name> --copy` is the one form that means something.
+fn reject_copy(flags : Flags, view : String) -> Unit raise CliError {
+  if flags.copy {
+    raise Usage(
+      "mpeek: --copy 需要指定账户，例如 mpeek github --copy；\{view} 不复制",
+    )
   }
 }
 

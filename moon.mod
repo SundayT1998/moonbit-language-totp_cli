@@ -24,3 +24,7 @@ keywords = [ ]
 preferred_target = "native"
 
 description = "mpeek: a native TOTP one-shot code CLI, built on a self-contained TOTP core."
+
+import {
+  "SundayT1998/mtuck@0.1.14",
+}

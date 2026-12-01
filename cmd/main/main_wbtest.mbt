@@ -34,12 +34,15 @@ async test "main-level dispatch returns text and an exit code for every path" {
     files.remove(from)
   }
   let store : @lib.FileStore = { read, write, rename, }
+  let (clipboard, _) = memory_copy()
   // Success writes to stdout; the same shape comes back for the version path.
-  let (version, code) = run(["version"], 0L, store) catch { _ => ("", 99) }
+  let (version, code) = run(["version"], 0L, store, clipboard) catch {
+    _ => ("", 99)
+  }
   assert_eq(code, 0)
   assert_eq(version, "mpeek \{VERSION}\n")
   // A runtime error exits 1, so `main` would send it to stderr.
-  let (missing, missing_code) = run(["ghost"], 0L, store) catch {
+  let (missing, missing_code) = run(["ghost"], 0L, store, clipboard) catch {
     _ => ("", 99)
   }
   assert_eq(missing_code, 1)

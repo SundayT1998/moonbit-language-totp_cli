@@ -43,7 +43,8 @@ fn test_store() -> (@lib.FileStore, Map[String, String]) {
 /// Run the CLI at a fixed instant. 59s into the epoch is the first RFC 6238
 /// appendix B vector, so the expected codes are checkable by hand.
 async fn cli(args : Array[String], store : @lib.FileStore) -> (String, Int32) {
-  @main.run(args, 59_000L, store) catch {
+  let (clipboard, _) = @main.memory_copy()
+  @main.run(args, 59_000L, store, clipboard) catch {
     error => (error.to_string(), 99)
   }
 }
