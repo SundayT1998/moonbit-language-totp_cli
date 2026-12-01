@@ -83,12 +83,15 @@ $ mpeek --json github
 
 ```text
 cmd/main/                可执行入口，构建后就是 mpeek 二进制
-mpeek.mbt                库代码：TOTP 计算与账户配置读写
+mpeek.mbt                库代码：账户配置读写与渲染
+core/totp/               自研 TOTP 库（base32 / sha1 / hmac / hotp / totp）
 mpeek_test.mbt           黑盒测试（面向公开 API）
 mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 ```
 
-依赖方向单向：`cmd/main → mpeek`；核心逻辑不依赖终端 I/O，可独立测试。
+依赖方向单向：`cmd/main → mpeek → core/totp`；核心逻辑不依赖终端 I/O，可独立测试。
+
+`core/totp` 是自己写的 TOTP 实现，不引第三方 OTP 依赖：原语层（Base32 / SHA-1 / HMAC）与 OTP 层（HOTP / TOTP）分开成包，时间只从 `now_ms` 注入，所以 RFC 4226 / RFC 6238 的测试向量可以直接断言。设计见 `docs/totp-design.md`。
 
 ## 已知限制
 

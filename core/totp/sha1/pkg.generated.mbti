@@ -1,0 +1,15 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "SundayT1998/mpeek/core/totp/sha1"
+
+// Values
+pub fn sha1(Bytes) -> Bytes
+
+pub fn sha1_string(String) -> Bytes
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

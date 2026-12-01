@@ -1,0 +1,41 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "SundayT1998/mpeek/core/totp/hotp"
+
+import {
+  "SundayT1998/mpeek/core/totp/base32",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const MAX_DIGITS : Int32 = 9
+
+pub const MIN_DIGITS : Int32 = 6
+
+pub fn hotp(Bytes, Int64, OtpConfig) -> String raise OtpError
+
+// Errors
+pub(all) suberror OtpError {
+  InvalidBase32(@base32.Base32Error)
+  InvalidDigits(Int32)
+  InvalidPeriod(Int32)
+  NegativeTime(Int64)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Algorithm {
+  Sha1
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OtpConfig {
+  digits : Int32
+  period : Int32
+  algorithm : Algorithm
+}
+pub fn OtpConfig::default() -> Self
+pub fn OtpConfig::validate(Self) -> Unit raise OtpError
+
+// Type aliases
+
+// Traits

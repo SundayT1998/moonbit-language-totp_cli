@@ -29,12 +29,13 @@
 ├── mpeek_test.mbt     黑盒测试（面向公开 API）
 ├── mpeek_wbtest.mbt   白盒测试（面向内部不变量）
 ├── moon.pkg / moon.mod
+├── core/totp/         自研 TOTP 库：base32 / sha1 / hmac / hotp / totp
 └── docs/spec.md       本文档
 ```
 
 依赖方向严格单向：`cmd/main → mpeek`。`cmd/main` 只负责解析参数、调用库、写 stdout/stderr；库不读取终端状态，不处理按键，但按 README 的分工负责账户配置文件的读写。
 
-可选依赖：`moon_otp` 提供 Base32、HMAC 与 TOTP 原语（模块仓库中可查到 `1726914517-spec/moon_otp@0.3.1`）。配置文件使用手写的 TOML 子集解析，不引入额外依赖。
+口令计算使用仓库内自研的 `core/totp` 目录族（`base32` / `sha1` / `hmac` / `hotp` / `totp`），不再引入第三方 OTP 依赖，见 `docs/totp-design.md`。配置文件使用手写的 TOML 子集解析，不引入额外依赖。
 
 ## 3. 配置文件
 

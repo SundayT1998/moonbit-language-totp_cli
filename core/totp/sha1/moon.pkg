@@ -1,0 +1,5 @@
+// SHA-1 compression function and one-shot digest. No dependencies.
+
+import {
+  "moonbitlang/core/encoding/utf8",
+}
