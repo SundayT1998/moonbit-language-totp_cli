@@ -27,7 +27,6 @@
 ```text
 .
 ├── cmd/main/          可执行入口，构建后就是 mpeek 二进制
-├── platform/          剪贴板写入的 C 实现与后端探测（native only）
 ├── mpeek.mbt          库代码：TOTP 计算与账户配置读写
 ├── mpeek_test.mbt     黑盒测试（面向公开 API）
 ├── mpeek_wbtest.mbt   白盒测试（面向内部不变量）
@@ -36,7 +35,7 @@
 └── docs/spec.md       本文档
 ```
 
-依赖方向严格单向：`cmd/main → mpeek`、`cmd/main → platform`（后者只在命令行层，库不依赖它）。`cmd/main` 只负责解析参数、调用库、写 stdout/stderr；库不读取终端状态，不处理按键，但按 README 的分工负责账户配置文件的读写。
+依赖方向严格单向：`cmd/main → mpeek`、`cmd/main → SundayT1998/mtuck/platform`（后者只在命令行层，库不依赖它）。`cmd/main` 只负责解析参数、调用库、写 stdout/stderr；库不读取终端状态，不处理按键，但按 README 的分工负责账户配置文件的读写。
 
 口令计算使用仓库内自研的 `core/totp` 目录族（`base32` / `sha1` / `hmac` / `hotp` / `totp`），不再引入第三方 OTP 依赖，见 `docs/totp-design.md`。配置文件使用手写的 TOML 子集解析，不引入额外依赖。
 
@@ -165,21 +164,21 @@ fn render_json(accounts: Array[Account], now_ms: Int64, array~: Bool = true) -> 
 
 `cmd/main` 负责参数解析、配置文件路径推导、输出与退出码；库函数不访问 stdout/stderr。
 
-### 6.1 平台层（platform/）
+### 6.1 剪贴板层（复用 `mtuck/platform`）
 
-剪贴板能力单独成包，只给 `cmd/main` 用：
+剪贴板不自己实现，直接依赖同一作者的 MoonBit 项目 [mtuck](https://github.com/SundayT1998/moonbit-language-clipboard_history_cli) 的 `platform` 包（`SundayT1998/mtuck@0.1.14`，声明为 `supported_targets = "native"`）。用到的是两个入口：
 
 ```text
 pub fn write_text(text: String) -> Result[Unit, String]      // 写入剪贴板
-pub fn detect(env: Env) -> Availability                     // 纯函数探测，Env 是环境快照
-pub fn system_env() -> Env                                  // 读真实 PATH / DISPLAY
-pub struct CopyBackend { write, probe }                     // cmd/main 注入给 execute
+pub fn availability() -> Availability                        // Ready(Backend) | Unavailable(BackendError)
+pub struct CopyBackend { write, probe }                      // cmd/main 注入给 execute
 ```
 
-- C 侧（`platform/clipboard_backend.c`，`native-stub` 编译）按平台分派：Windows 用 Win32 剪贴板，macOS 运行时 `dlopen` AppKit 走 `NSPasteboard`（链接期不依赖 `-lobjc`），其余类 Unix 走 `wl-copy` / `xclip` / `xsel`。写入走临时文件 + 重定向 stdin，子进程有 2 秒硬超时。
-- 后端优先级：原生 API → Wayland（`wl-copy`）→ X11（`xclip`，退 `xsel`）。判定只看图形会话是否可达（`DISPLAY` 对应的 `/tmp/.X11-unix/X<n>` socket）与写客户端是否在 `PATH` 里；`host:0` 这类 TCP display 交给后端自己连。
-- 探测与写入分开：`detect` 接的是一份纯数据快照，所有残缺环境（无 `DISPLAY`、缺工具、socket 不在）都能在单测里构造，不用起 X server。
-- `cmd/main` 通过 `CopyBackend`（`write` + `probe`）调用，测试用内存实现，因此 `cmd/main` 的测试不需要剪贴板；库包不依赖 `platform`，仍然编得了 `wasm`。
+- 后端选择与分派在依赖包里：Windows 用 Win32 剪贴板，macOS 走 AppKit `NSPasteboard`（运行时 `dlopen`，链接期不依赖 `-lobjc`），Wayland 走 `wl-copy`，X11 走 `xclip`、退 `xsel`。
+- 后端优先级：原生 API → Wayland（`wl-copy`）→ X11（`xclip`，退 `xsel`）。判定只看图形会话是否可达与写客户端是否在 `PATH` 里。
+- 探测与写入分开：`availability` 先判环境，`mpeek <name> --copy` 在**算口令之前**就探测，无图形会话时直接报出「缺什么、装什么」，不白算一个口令。
+- `cmd/main` 只保留 `cmd/main/clipboard.mbt`（把 `write_text` / `availability` 包成 `CopyBackend`，约 20 行），测试用内存实现，因此 `cmd/main` 的测试不需要剪贴板；库包不依赖平台包，仍然编得了 `wasm`。
+- 本仓库不再包含任何剪贴板 C 代码或后端探测逻辑。
 
 ## 7. 错误处理
 
@@ -201,7 +200,7 @@ pub struct CopyBackend { write, probe }                     // cmd/main 注入�
 - `cmd/main` 的测试随包进行，`run` 拆成「解析 → 执行 → 返回文本 + 退出码」，因此不需要子进程也能断言输出与退出码。
 - `mpeek_test.mbt`：公开 API 黑盒测试，使用固定 `now_ms` 与 RFC 6238 测试向量，断言口令字符串。
 - `cmd/main`：端到端断言覆盖 add / list / rm / 单账户 / `--json` / 空配置提示 / 各退出码，全部通过注入的 in-memory `FileStore` 运行，不触碰真实用户目录。`--copy` 的用例注入内存 `CopyBackend`，覆盖「写进去的是纯数字、屏幕不打印口令」「probe 失败时不写也不算」「`--copy` 与表格视图 / `--json` 互斥」。
-- `platform`：`detect` 用假的 `Env` 覆盖原生 / Wayland / X11 / 无会话 / 缺工具 / socket 失效 / TCP display 各分支。
+- 剪贴板后端的选择与探测分支由依赖包 `SundayT1998/mtuck` 自带测试覆盖，本仓库不重复测；这里只测 `CopyBackend` 的接线。
 - 按项目约定运行 `moon test`，最后运行 `moon info && moon fmt` 并检查 `.mbti` 差异。
 
 ## 10. 已知限制与路线图

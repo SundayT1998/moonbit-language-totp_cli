@@ -1,8 +1,9 @@
 // The one place in the binary that touches the system clipboard.
 //
-// `execute` takes a `CopyBackend` — write plus a reason-to-refuse probe — so the
-// CLI stays testable without a display and the library package keeps building
-// for every target. Everything platform-specific lives in `platform/`.
+// The clipboard itself is not implemented here: `SundayT1998/mtuck` 的
+// `platform` 包已经做完了 pbcopy / xclip / wl-copy / 系统原生 API 的选择与
+// 失败措辞，`availability()` 会告诉我们当前环境能不能复制、为什么不能。
+// 这里只把它接成 CLI 需要的 `CopyBackend`。
 
 ///|
 /// The real clipboard, as the CLI's `CopyBackend`.
@@ -14,7 +15,7 @@ fn native_clipboard() -> CopyBackend {
   {
     write: fn(text) { @platform.write_text(text) },
     probe: fn() {
-      match @platform.detect(@platform.system_env()) {
+      match @platform.availability() {
         @platform.Ready(_) => Ok(())
         @platform.Unavailable(reason) => Err("mpeek: \{reason}")
       }

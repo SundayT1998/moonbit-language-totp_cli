@@ -7,7 +7,7 @@
 import {
   "SundayT1998/mpeek" @lib,
   "SundayT1998/mpeek/core/totp/hotp",
-  "SundayT1998/mpeek/platform",
+  "SundayT1998/mtuck/platform",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/stdio",
   "moonbitlang/core/encoding/utf8",

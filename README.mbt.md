@@ -6,7 +6,7 @@
 
 - 一瞥即走：默认只输出口令，没有常驻进程、没有 TUI、没有需要「管理」的会话。
 - 离线计算：按 RFC 6238 在本地现算口令，不联网、不上传密钥，也不需要手机在旁边。
-- 单二进制：macOS / Windows / Linux 原生编译（native 后端），不依赖 Node / JVM 之类的语言运行时。
+- 单二进制：macOS / Windows / Linux 原生编译（native 后端），不依赖 Node / JVM 之类的语言运行时。剪贴板能力复用同一作者 MoonBit 项目 `mtuck` 的 `platform` 包，不在本仓库重复造。
 - 脚本友好：可只输出数字，也可输出 JSON，接进 shell、fzf 或自动化都合适。
 
 ```bash
@@ -100,19 +100,22 @@ $ mpeek --json github
 cmd/main/main.mbt        入口：读时钟、拿参数、写 stdout/stderr、设退出码
 cmd/main/cli.mbt         命令表与参数解析（纯函数，不碰终端）
 cmd/main/store.mbt       唯一碰磁盘的地方：把 @fs 包成库要的 FileStore
-cmd/main/clipboard.mbt   唯一碰剪贴板的地方：把 platform 包成命令行要的 CopyBackend
-platform/                剪贴板写入的 C 实现（Win32 / AppKit / wl-copy·xclip·xsel）与后端探测
+cmd/main/clipboard.mbt   唯一碰剪贴板的地方：把 mtuck 的 platform 包成命令行要的 CopyBackend
 mpeek.mbt                库代码：账户模型、配置读写、渲染、参数解析
 core/totp/               自研 TOTP 库（base32 / sha1 / sha256 / sha512 / hmac / hotp / totp / otpauth）
 mpeek_test.mbt           黑盒测试（面向公开 API）
 mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 ```
 
-依赖方向单向：`cmd/main → mpeek → core/totp`，另有一条 `cmd/main → platform`（只在命令行层）。核心逻辑不依赖终端 I/O，可独立测试。库不 import 任何平台包——文件读写由 `FileStore` 注入，所以库本身也能编到 `wasm` 目标，测试则用内存 map 跑完整条账户流程。
+依赖方向单向：`cmd/main → mpeek → core/totp`，另有一条 `cmd/main → SundayT1998/mtuck/platform`（只在命令行层）。核心逻辑不依赖终端 I/O，可独立测试。库不 import 任何平台包——文件读写由 `FileStore` 注入，所以库本身也能编到 `wasm` 目标，测试则用内存 map 跑完整条账户流程。
 
 `core/totp` 是自己写的 TOTP 实现，不引第三方 OTP 依赖：原语层（Base32 / SHA-1 / SHA-256 / SHA-512 / HMAC）与 OTP 层（HOTP / TOTP）分开成包，时间只从 `now_ms` 注入，所以 RFC 4226 / RFC 6238 的测试向量可以直接断言。三套摘要都带增量 hasher，HMAC 不必为了拼 `ipad || message` 而复制整条消息。
 
-`platform` 只做一件事：把一段文本写进系统剪贴板。C 侧按平台分派（`clipboard_backend.c`），MoonBit 侧先探一遍环境再决定用哪个后端——探测拿到的是一份纯数据快照（PATH 里有哪些命令、`DISPLAY` / `WAYLAND_DISPLAY` 是什么、socket 在不在），所以各种残缺环境都能在单元测试里造出来，不用真的起 X server。`cmd/main` 通过注入的 `CopyBackend` 调用它，测试用一个内存实现跑完整条命令，库包本身也因此仍然编得了 `wasm`。
+### 剪贴板为什么不自己写
+
+剪贴板的后端选择（Win32 / AppKit 原生 API、`wl-copy`、`xclip`、`xsel`）与本机是否真的能复制，已经在 [`SundayT1998/mtuck`](https://github.com/SundayT1998/moonbit-language-clipboard_history_cli) 的 `platform` 包里做完了，`mpeek` 直接依赖它（`SundayT1998/mtuck@0.1.14`），不在本仓库再抄一份 C 实现。
+
+`mtuck/platform` 只做一件事：把一段文本写进系统剪贴板。C 侧按平台分派，MoonBit 侧先探一遍环境再决定用哪个后端——探测拿到的是一份纯数据快照（PATH 里有哪些命令、`DISPLAY` / `WAYLAND_DISPLAY` 是什么、socket 在不在），所以各种残缺环境都能在单元测试里造出来，不用真的起 X server。`cmd/main` 通过注入的 `CopyBackend` 调用 `write_text` / `availability`，测试用一个内存实现跑完整条命令，库包本身也因此仍然编得了 `wasm`。
 
 `core/totp/otpauth` 把 `otpauth://totp/...` 解析成 `OtpAuthUri`（含 `OtpConfig` 与 Base32 密钥），也能把一个账户序列化回 URI。它是叶子包，只依赖 `base32`；HOTP 类型的 URI 明确报 `UnsupportedType` 而不是当 TOTP 算，错误信息只带密钥长度、不带密钥原文。设计见 `docs/totp-design.md`。
 
