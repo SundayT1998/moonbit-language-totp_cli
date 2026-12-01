@@ -1,0 +1,5 @@
+// import {
+//   "SundayT1998/mpeek" @lib,
+// }
+
+pkgtype(kind: "executable")
