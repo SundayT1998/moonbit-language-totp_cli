@@ -11,7 +11,7 @@
 
 name = "SundayT1998/mpeek"
 
-version = "0.1.0"
+version = "0.2.0"
 
 readme = "README.mbt.md"
 
@@ -21,6 +21,6 @@ license = "Apache-2.0"
 
 keywords = [ ]
 
-preferred_target = "wasm"
+preferred_target = "native"
 
-description = ""
+description = "mpeek: a native TOTP one-shot code CLI, built on a self-contained TOTP core."

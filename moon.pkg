@@ -1,5 +1,11 @@
-// mpeek library: CLI argument parsing on top of the local TOTP packages.
+// mpeek library: account storage, TOTP rendering and the CLI flag parsers.
 
 import {
+  "SundayT1998/mpeek/core/totp/base32",
   "SundayT1998/mpeek/core/totp/hotp",
+  "SundayT1998/mpeek/core/totp/totp",
 }
+
+import {
+  "moonbitlang/core/async",
+} for "test"
