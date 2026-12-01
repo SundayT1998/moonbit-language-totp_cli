@@ -11,3 +11,8 @@ import {
   "SundayT1998/mpeek/core/totp/otpauth",
   "moonbitlang/core/async",
 } for "test"
+
+import {
+  "SundayT1998/mpeek/core/totp/otpauth",
+  "moonbitlang/core/async",
+} for "wbtest"

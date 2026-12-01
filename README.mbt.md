@@ -101,6 +101,8 @@ cmd/main/main.mbt        入口：读时钟、拿参数、写 stdout/stderr、�
 cmd/main/cli.mbt         命令表与参数解析（纯函数，不碰终端）
 cmd/main/store.mbt       唯一碰磁盘的地方：把 @fs 包成库要的 FileStore
 cmd/main/clipboard.mbt   唯一碰剪贴板的地方：把 mtuck 的 platform 包成命令行要的 CopyBackend
+cmd/main/cli_test.mbt    端到端断言：参数进、文本 + 退出码出，store 是内存 map
+cmd/main/main_wbtest.mbt 入口那层的接线测试
 mpeek.mbt                库代码：账户模型、配置读写、渲染、参数解析
 core/totp/               自研 TOTP 库（base32 / sha1 / sha256 / sha512 / hmac / hotp / totp / otpauth）
 mpeek_test.mbt           黑盒测试（面向公开 API）
@@ -109,7 +111,15 @@ mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 
 依赖方向单向：`cmd/main → mpeek → core/totp`，另有一条 `cmd/main → SundayT1998/mtuck/platform`（只在命令行层）。核心逻辑不依赖终端 I/O，可独立测试。库不 import 任何平台包——文件读写由 `FileStore` 注入，所以库本身也能编到 `wasm` 目标，测试则用内存 map 跑完整条账户流程。
 
-`core/totp` 是自己写的 TOTP 实现，不引第三方 OTP 依赖：原语层（Base32 / SHA-1 / SHA-256 / SHA-512 / HMAC）与 OTP 层（HOTP / TOTP）分开成包，时间只从 `now_ms` 注入，所以 RFC 4226 / RFC 6238 的测试向量可以直接断言。三套摘要都带增量 hasher，HMAC 不必为了拼 `ipad || message` 而复制整条消息。
+### 为什么自己写 TOTP 库
+
+`core/totp` 是自己写的 TOTP 实现，不引第三方 OTP 依赖。理由只有三条，都可以对着代码验：
+
+- 依赖面可控。单二进制 CLI 要一次编译、零配置运行，为了一次 HMAC 拉进一个把 RSA / 国密 / 后量子全塞进来的库，体积和审计面都不划算。这里需要的原语只有三个：Base32、HMAC-SHA1、动态截断。
+- 确定性可测。时间只从 `now_ms` 注入，库不读时钟，所以 RFC 4226 / RFC 6238 的向量可以直接断言成字符串相等，不需要假时钟也不需要快照。
+- 边界可复用。原语层（Base32 / SHA-1 / SHA-256 / SHA-512 / HMAC）与 OTP 层（HOTP / TOTP / `otpauth://`）分开成包，`totp → hotp → hmac → sha*` 单向依赖，原语层单独就能给别的 MoonBit 项目用。
+
+实现上：三套摘要都带增量 hasher，HMAC 不必为了拼 `ipad || message` 而复制整条消息；动态截断的偏移只看摘要最后一个字节的低 4 位，SHA-512 的 64 字节结果同样取末字节。位数支持 6~9，周期 1~86400 秒，算法 `sha1` / `sha256` / `sha512`，这三项都随账户落盘、读出来按账户各自的参数算。设计细节与决策记录在 `docs/totp-design.md`。
 
 ### 剪贴板为什么不自己写
 
@@ -117,13 +127,14 @@ mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 
 `mtuck/platform` 只做一件事：把一段文本写进系统剪贴板。C 侧按平台分派，MoonBit 侧先探一遍环境再决定用哪个后端——探测拿到的是一份纯数据快照（PATH 里有哪些命令、`DISPLAY` / `WAYLAND_DISPLAY` 是什么、socket 在不在），所以各种残缺环境都能在单元测试里造出来，不用真的起 X server。`cmd/main` 通过注入的 `CopyBackend` 调用 `write_text` / `availability`，测试用一个内存实现跑完整条命令，库包本身也因此仍然编得了 `wasm`。
 
-`core/totp/otpauth` 把 `otpauth://totp/...` 解析成 `OtpAuthUri`（含 `OtpConfig` 与 Base32 密钥），也能把一个账户序列化回 URI。它是叶子包，只依赖 `base32`；HOTP 类型的 URI 明确报 `UnsupportedType` 而不是当 TOTP 算，错误信息只带密钥长度、不带密钥原文。设计见 `docs/totp-design.md`。
+`core/totp/otpauth` 把 `otpauth://totp/...` 解析成 `OtpAuthUri`（含 `OtpConfig` 与 Base32 密钥），也能把一个账户序列化回 URI。它是叶子包，只依赖 `base32` 与 `hotp`（`OtpConfig` 与算法口径复用同一份）；HOTP 类型的 URI 明确报 `UnsupportedType` 而不是当 TOTP 算，错误信息只带密钥长度、不带密钥原文。设计见 `docs/totp-design.md`。
 
 ## 已知限制
 
 - 密钥以明文存在本地配置文件里（目录 `0700`、文件 `0600`）。`mpeek` 不是保险库，别把配置文件提交到仓库或同步到不可信的地方。
 - 依赖系统时钟：机器时间偏差超过一个时间步（默认 30 秒）时口令会不匹配，校准时间即可。
-- 命令层已接上 SHA-1 / SHA-256 / SHA-512 与 `--digits` / `--period`；HOTP（固定计数器）仍只在库层提供，没有对应命令。
+- 命令层已接上 SHA-1 / SHA-256 / SHA-512 与 `--digits`（6~9）/ `--period`（1~86400 秒）；HOTP（固定计数器）仍只在库层提供，没有对应命令。
+- `otpauth://` 目前只能当库用（`account_uri` / `account_of_uri`），还没有 `mpeek add otpauth://...` 这样的命令入口。
 - 不提供自动填充、浏览器插件、云同步——这些不是「瞥一眼就走」的一部分，见下方路线图。
 - 剪贴板只写不读，也不监听变更：`--copy` 是「把这一次的口令放在手边」，不是剪贴板管理器。
 - 无图形会话（纯 SSH、CI、无 X11 的容器）时 `--copy` 不可用，会明确报错；这时仍然可以直接读 stdout 或自己接管道。
@@ -131,8 +142,9 @@ mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 
 ## 路线图
 
-- TOTP（6 位 / 30 秒 / SHA-1）、明文本地配置、静默与 JSON 输出、`--copy` 写入系统剪贴板
+- TOTP（默认 6 位 / 30 秒 / SHA-1）、明文本地配置、静默与 JSON 输出、`--copy` 写入系统剪贴板
 - SHA-256 / SHA-512 与自定义位数、周期（`--algorithm` / `--digits` / `--period`）
+- `otpauth://` 解析与生成（库层，`account_uri` / `account_of_uri`）——命令入口待接
 - HOTP（固定计数器）——库层已有，命令层待接
 - 可选的系统钥匙串存储（macOS Keychain / Windows Credential Manager / libsecret）
 - 交互式选择与 fzf 集成

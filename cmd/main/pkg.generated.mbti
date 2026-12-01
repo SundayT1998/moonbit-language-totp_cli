@@ -2,6 +2,7 @@
 package "SundayT1998/mpeek/cmd/main"
 
 import {
+  "SundayT1998/mpeek",
   "SundayT1998/mpeek/core/totp/hotp",
 }
 
@@ -12,7 +13,11 @@ pub const USAGE : String = "mpeek — 终端里的一次性口令，瞥一眼就
 
 pub const VERSION : String = "0.2.0"
 
+pub fn config_path() -> String
+
 pub fn memory_copy() -> (CopyBackend, Array[String])
+
+pub async fn run(Array[String], Int64, @mpeek.FileStore, CopyBackend) -> (String, Int32)
 
 // Errors
 pub suberror CliError {

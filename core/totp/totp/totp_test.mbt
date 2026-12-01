@@ -162,11 +162,16 @@ test "verify reports the matched step offset" {
   assert_true(@totp.verify(previous, secret, now_ms, config) == -1)
   let next = @totp.totp(secret, now_ms + 30_000L, config)
   assert_true(@totp.verify(next, secret, now_ms, config) == 1)
-  // Outside the window, verification fails.
+  // Outside the window, verification fails with a mismatch rather than a
+  // validation error: the inputs were fine, the code just did not match.
   let far = @totp.totp(secret, now_ms + 90_000L, config)
   assert_true(
     (Ok(@totp.verify(far, secret, now_ms, config)) catch { e => Err(e) })
-    is Err(_),
+    is Err(@hotp.CodeMismatch),
+  )
+  assert_true(
+    (Ok(@totp.verify("000000", secret, now_ms, config)) catch { e => Err(e) })
+    is Err(@hotp.CodeMismatch),
   )
 }
 

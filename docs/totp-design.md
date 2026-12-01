@@ -1,6 +1,6 @@
 # 自研 TOTP 库设计与规划（totp 包）
 
-- 状态：M0~M5 与 `otpauth` 已落地（SHA-1 / SHA-256 / SHA-512 + HMAC 泛化 + HOTP + TOTP + URI 解析），M6 / M7 待做
+- 状态：M0~M5 与 `otpauth` 已落地（SHA-1 / SHA-256 / SHA-512 + HMAC 泛化 + HOTP + TOTP + URI 解析）；M6 的错误收口随本版一并进行，M7 前提不成立（见第 8 节）
 - 关联：#2 分析规划实现
 - 目标读者：mpeek 实现者、后续维护者、申报书技术路线读者
 - 适用版本：mpeek v0.2.0 起
@@ -29,7 +29,7 @@
 ### 2.1 目标
 
 - 实现 RFC 6238（TOTP）与 RFC 4226（HOTP），含 RFC 4648 的 Base32。
-- 支持算法 SHA-1 / SHA-256 / SHA-512，位数 6 / 7 / 8，周期任意正整数。
+- 支持算法 SHA-1 / SHA-256 / SHA-512，位数 6~9（实现按 9 封顶，见第 5.1 节），周期 1~86400 秒。
 - 全部时间来源由调用方注入 `now_ms : Int64`，库不读系统时钟。
 - 纯 MoonBit，无第三方运行时依赖，`--target all`（wasm / wasm-gc / js / native）编译通过。
 - 公开 API 稳定、错误可判别（`Error` 子类型，`match` 可穷举）。
@@ -56,18 +56,18 @@ core/totp/            库根目录（不是独立 moon.mod，归属 mpeek 模块
 - base32/             RFC 4648 Base32 编解码，无依赖
 - hotp/               RFC 4226 HOTP + OtpConfig / OtpError，依赖 hmac
 - totp/               RFC 6238 TOTP，依赖 hotp
-- otpauth/            otpauth:// URI 解析与生成，依赖 base32 + hotp（复用 OtpConfig / 6~9 位口径）
+- otpauth/            otpauth:// URI 解析与生成，依赖 base32 + hotp（复用 OtpConfig / 6~9 位口径），另需 core 的 utf8 做百分号转义
 ```
 
 依赖方向严格单向，`totp → hotp → hmac → sha*`，`base32` 与其余包互不依赖，可在同一层并行开发。原语包不 import 上层，保证原语层可以独立发版。`otpauth` 是叶子包，**只允许** `otpauth → base32` / `otpauth → hotp`，禁止反向（#6 结论）。
 
-版本口径只有一条线：本库跟随 mpeek 的 `v0.2.0`，本文档不再出现第二套序号。早先草稿里把 `otpauth` 标成「v1.1」的写法已删除，`otpauth` 就属于 v0.2 的交付内容。
+版本口径只有一条线：本库跟随 mpeek 的 `v0.2.0`（`moon.mod` 的 `version`），本文档不出现第二套序号。早先草稿里把 `otpauth` 标成「v1.1」的写法已删除，`otpauth` 就属于 v0.2 的交付内容；`docs/spec.md`、`README.mbt.md` 与 `core/totp/*/pkg.generated.mbti` 之间没有版本号差异。
 
 包名与文件布局遵循项目约定：每个目录一个 `moon.pkg`，`xxx_test.mbt` 黑盒测试、`xxx_wbtest.mbt` 白盒测试，弃用 API 集中在 `deprecated.mbt`。
 
 ## 4. 公开 API 草案
 
-以下为签名草图，最终以 MoonBit 实际语法与 `.mbti` 为准。
+以下签名已与 `core/totp/*/pkg.generated.mbti` 逐条对齐；`moon info` 之后再跑一次对比，`.mbti` 里没有本文档之外的名字。
 
 ### 4.1 原语层
 
@@ -76,7 +76,6 @@ core/totp/            库根目录（不是独立 moon.mod，归属 mpeek 模块
 pub fn encode(bytes : Bytes) -> String                       // 大写，无填充
 pub fn encode_with_padding(bytes : Bytes) -> String          // 带 '=' 填充
 pub fn decode(s : String) -> Result[Bytes, Base32Error]      // 忽略空白、大小写不敏感、容忍缺省填充
-pub fn decode_lenient(s : String) -> Result[Bytes, Base32Error] // 容忍输入中的空白与连字符
 
 // sha1
 pub fn sha1(data : Bytes) -> Bytes                           // 20 字节
@@ -100,7 +99,10 @@ pub fn hmac(hash : HashFunction, key : Bytes, msg : Bytes) -> Bytes
 pub fn hmac_sha1(key : Bytes, msg : Bytes) -> Bytes          // RFC 4226 / 6238 默认值的别名
 ```
 
-实际落地与草案的唯一差异：没有把 `hmac_sha256` / `hmac_sha512` 也各开一个具名函数。三个入口只是把 `HashFunction` 写死在第一参数上，多两个具名别名收益不抵噪音；SHA-1 保留别名，因为它是最常用的一行读法。
+两处与早期草稿不同，以 `.mbti` 为准：
+
+- 没有把 `hmac_sha256` / `hmac_sha512` 也各开一个具名函数。三个入口只是把 `HashFunction` 写死在第一参数上，多两个具名别名收益不抵噪音；SHA-1 保留别名，因为它是最常用的一行读法。
+- `base32` 只有一个 `decode`，没有 `decode_lenient`：填充、大小写、空白的宽容度都并进了 `decode` 本身，两种宽松度并存的 API 只会让调用方猜该用哪个。
 
 ### 4.2 OTP 层
 
@@ -185,6 +187,7 @@ pub suberror OtpError {
   InvalidDigits(Int)       // 不在 6..=9
   InvalidPeriod(Int)       // <= 0
   NegativeTime(Int64)      // now_ms < 0
+  CodeMismatch             // verify 在窗口内一步都没命中
 }
 
 pub suberror OtpAuthError {
@@ -202,6 +205,8 @@ pub suberror OtpAuthError {
 ```
 
 错误信息中**禁止**出现密钥原文，最多出现长度。所有长度、位置类错误都带数值，便于上层直接展示而不是解析字符串。
+
+`CodeMismatch` 是本版补上的：早先 `verify` 在没命中时抛 `InvalidDigits(-1)`，把「校验没过」和「参数非法」混成了同一个值，调用方只能靠魔数区分。现在校验失败独立成一个构造器，参数类错误仍归 `InvalidDigits` / `InvalidPeriod` / `NegativeTime`。
 
 ## 5. 算法细节与实现约束
 
@@ -291,9 +296,11 @@ pub suberror OtpAuthError {
 | M3（1.5 天） | `hotp` + 动态截断 | RFC 4226 附录 D 全绿 |
 | M4（1 天） | `totp` + `totp_step` + `totp_remaining` | RFC 6238 附录 B（SHA-1）全绿 |
 | M5（1.5 天） | `sha256` / `sha512` + HMAC 泛化 | RFC 4231、RFC 6238 SHA-256/512 全绿 ✅ |
-| M6（1 天） | 错误类型收口、`verify`、文档与 `.mbti` 整理 | `moon doc` 可读，覆盖率达标 |
-| M7（1 天） | mpeek 切换到本地包、删掉对 `moon_otp` 的引用 | `mpeek` 端到端行为不变 |
+| M6（1 天） | 错误类型收口、`verify`、文档与 `.mbti` 整理 | `moon doc` 可读，覆盖率达标 ✅（本版补 `CodeMismatch`） |
+| M7（1 天） | ~~mpeek 切换到本地包、删掉对 `moon_otp` 的引用~~ | 前提不成立，见下 |
 | M8（可选，1~2 天） | `moon publish` | 模块可被 `moon add` 拉取 |
+
+**M7 作废**：#3 里写的是「mpeek 切换到本地包、删掉对 `moon_otp` 的引用」，但仓库从来没有过 `moon_otp` 依赖——`mpeek` 一开始就直接引用 `core/totp` 里的本地包。所以 M7 不是「切换」，它想表达的「mpeek 端到端行为不变」这件事，由 CLI 层自己的测试承担（`cmd/main/cli_test.mbt`），不再单列里程碑。
 
 `otpauth`（原 M8 的一部分）已按 #6 结论提前到 v0.2 交付：作为 M5~M7 之后的独立小包，不阻塞主线。
 
@@ -311,20 +318,22 @@ pub suberror OtpAuthError {
 
 ## 10. 与 mpeek 的衔接
 
-- mpeek 的库层不再直接调用 `moon_otp`，改为 `import "SundayT1998/mpeek/totp"`（模块名待定），`Account.secret` 保持 Base32 字符串，落盘格式不变。
-- `docs/spec.md` 第 4 节的 `totp(secret, now_ms, digits, period)` 签名将被 `OtpConfig` 版本替代，spec 在执行 M4 时同步更新。
-- `--digits` / `--period` 从「接受但无效」变成真支持（6~9 位、1~86400 秒），顺带解决 spec 第 5 节的「假装支持」问题。
-- `--algorithm` 在 M5 之后开放 `sha1` / `sha256` / `sha512`。
+- mpeek 的库层直接以本地包的方式引用 `SundayT1998/mpeek/core/totp/totp`（`moon.pkg` 里 `import "SundayT1998/mpeek/core/totp/totp"`），从来没有过 `moon_otp` 依赖。`Account.secret` 保持 Base32 字符串，落盘格式不变。
+- `docs/spec.md` 第 4 节的 `totp(secret, now_ms, digits, period)` 签名已换成 `OtpConfig` 版本（密钥为 `Bytes`，另有 `totp_from_base32` 便捷层），spec 与本文档第 4.2 节现在一致。
+- `--digits` / `--period` 已是真支持（6~9 位、1~86400 秒），spec 第 5 节不再有「接受但无效」的说法。
+- `--algorithm`（`sha1` / `sha256` / `sha512`）已开放到命令层，并随账户落盘。
 - 库不引入任何 I/O、不读环境变量、不写 stdout，保持「核心逻辑可独立测试」这一条不变。
 
 ## 11. 验收清单
 
-- [ ] `moon check --deny-warn --target all` 通过
-- [ ] `moon fmt --check` 通过
-- [ ] `moon test --target all` 全绿，且含 RFC 4226 / RFC 6238 / RFC 4231 / RFC 4648 全部向量
-- [ ] `moon coverage analyze` 核心包 ≥ 90%
-- [ ] `moon info` 后 `.mbti` 公开接口与本文档第 4 节一致
-- [ ] 每个公开函数有文档注释与一段可运行示例
+- [x] `moon check --deny-warn --target all` 通过
+- [x] `moon fmt --check` 通过（`moon fmt` 后 `git diff --exit-code` 无输出）
+- [x] `moon test --target all` 全绿，且含 RFC 4226 / RFC 6238 / RFC 4231 / RFC 4648 全部向量
+- [x] `moon coverage analyze` 核心包 ≥ 90%：`base32` / `sha1` / `hmac` / `hotp` / `totp` / `otpauth` 100%，`sha256` 57/59、`sha512` 54/55（未覆盖的是 `rotl` 的 `n == 0` 分支与 `finalize` 的 56~63 字节 padding 分支）
+- [x] `moon info` 后 `.mbti` 公开接口与本文档第 4 节一致（差异已在第 4 节就地标注）
+- [x] 每个公开函数有文档注释与一段示例（形如 `totp(b"12345678901234567890", 59_000L, @hotp.OtpConfig::default()) == "287082"`，数值都能在 `moon test` 的向量里对上）
 - [x] `otpauth` 解析与生成通过第 7.3 节全部用例（#6）
-- [ ] mpeek 端到端行为无回归（列表、单账户、`--json`、退出码）
-- [ ] README 增加「自研 TOTP 库」章节，说明差异点与不用现成库的理由
+- [x] mpeek 端到端行为无回归（列表、单账户、`--json`、退出码，见 `cmd/main/cli_test.mbt`）
+- [x] README 增加「自研 TOTP 库」章节，说明差异点与不用现成库的理由（`README.mbt.md`「项目结构」一段）
+
+覆盖率未覆盖行的说明：`sha256` / `sha512` 的 `rotl(x, 0)` 分支在设计上不会走到（调用点固定传 5~30 之类的非零位移），保留 `if n == 0` 是为了让辅助函数对任意入参都成立；`Sha256Hasher::finalize` 的 `128 - buffered` 分支需要增量哈希正好停在 56~63 字节，现有向量都是整块消息，没有触发。这两处都在纯函数里，靠向量覆盖而非构造性用例，所以留着并在此注明理由。

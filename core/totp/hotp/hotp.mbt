@@ -18,6 +18,9 @@ pub(all) suberror OtpError {
   InvalidDigits(Int32)
   InvalidPeriod(Int32)
   NegativeTime(Int64)
+  /// A verification found no matching step. Distinct from the validation
+  /// errors above: the inputs were fine, the code simply did not match.
+  CodeMismatch
 }
 
 ///|
