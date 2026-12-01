@@ -768,6 +768,50 @@ pub async fn remove_account(
 }
 
 ///|
+/// The account as an `otpauth://totp/...` URI, the form a QR code would carry.
+///
+/// Serialization only: parsing a URI back into an `Account` needs a name, and a
+/// URI carries an `issuer` plus an account label rather than a mpeek name, so
+/// the reverse direction stays an explicit decision at the CLI layer instead of
+/// a lossy automatic mapping.
+///
+/// ```text
+/// account_uri(Account::new("github", "JBSWY3DPEHPK3PXP", issuer="GitHub"))
+///   == "otpauth://totp/GitHub:github?secret=JBSWY3DPEHPK3PXP&issuer=GitHub&algorithm=SHA1&digits=6&period=30"
+/// ```
+pub fn account_uri(account : Account) -> String {
+  @otpauth.to_string({
+    issuer: account.issuer,
+    account_name: account.name,
+    secret: account.secret,
+    config: otp_config(account),
+  })
+}
+
+///|
+/// An account built from a parsed `otpauth://` URI.
+///
+/// The mpeek name defaults to the URI's account label, because that is the field
+/// `mpeek <name>` is keyed on. The secret is re-encoded uppercase and unpadded so
+/// every account in the file has one spelling.
+pub fn account_of_uri(
+  uri : @otpauth.OtpAuthUri,
+) -> Account raise @hotp.OtpError {
+  let secret = match @base32.decode(uri.secret) {
+    Ok(bytes) => @base32.encode(bytes)
+    Err(e) => raise @hotp.InvalidBase32(e)
+  }
+  Account::new(
+    uri.account_name,
+    secret,
+    issuer=uri.issuer,
+    digits=uri.config.digits,
+    period=uri.config.period,
+    algorithm=uri.config.algorithm,
+  )
+}
+
+///|
 /// Whether `secret` decodes as Base32. The CLI checks this before writing an
 /// account so the error names the secret rather than the account.
 pub fn is_valid_secret(secret : String) -> Bool {

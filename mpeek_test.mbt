@@ -276,3 +276,64 @@ test "find_account matches the name exactly" {
   assert_true(@mpeek.find_account(accounts, "GitHub") is Some(_))
   assert_true(@mpeek.find_account(accounts, "gitlab") is None)
 }
+
+///|
+test "an account serializes to an otpauth URI" {
+  let account = @mpeek.Account::new(
+    "github",
+    "JBSWY3DPEHPK3PXP",
+    issuer="GitHub",
+  )
+  assert_eq(
+    @mpeek.account_uri(account),
+    "otpauth://totp/GitHub:github?secret=JBSWY3DPEHPK3PXP&issuer=GitHub&algorithm=SHA1&digits=6&period=30",
+  )
+}
+
+///|
+test "an otpauth URI maps back into an account" {
+  let uri = @otpauth.parse(
+    "otpauth://totp/GitHub:github?secret=JBSWY3DPEHPK3PXP&algorithm=sha256&digits=8&period=60",
+  ) catch {
+    _ => fail("the URI should parse")
+  }
+  let account = @mpeek.account_of_uri(uri)
+  assert_eq(account.name, "github")
+  assert_eq(account.issuer, "GitHub")
+  assert_eq(account.secret, "JBSWY3DPEHPK3PXP")
+  assert_eq(account.digits, 8)
+  assert_eq(account.period, 60)
+  assert_eq(account.algorithm, @hotp.Sha256)
+}
+
+///|
+test "account and URI round-trip through each other" {
+  let original = @mpeek.Account::new(
+    "me@example.com",
+    "JBSWY3DPEHPK3PXP",
+    issuer="Acme Inc",
+    digits=7,
+    period=45,
+    algorithm=@hotp.Sha512,
+  )
+  let reparsed = @otpauth.parse(@mpeek.account_uri(original)) catch {
+    _ => fail("a generated URI must parse")
+  }
+  let rebuilt = @mpeek.account_of_uri(reparsed)
+  assert_eq(rebuilt.name, original.name)
+  assert_eq(rebuilt.issuer, original.issuer)
+  assert_eq(rebuilt.secret, original.secret)
+  assert_eq(rebuilt.digits, original.digits)
+  assert_eq(rebuilt.period, original.period)
+  assert_eq(rebuilt.algorithm, original.algorithm)
+}
+
+///|
+test "a lowercase secret is normalized to uppercase by the URI path" {
+  let uri = @otpauth.parse("otpauth://totp/a?secret=jbswy3dpehpk3pxp") catch {
+    _ => fail("the URI should parse")
+  }
+  let account = @mpeek.account_of_uri(uri)
+  assert_eq(account.secret, "JBSWY3DPEHPK3PXP")
+  assert_true(@mpeek.account_uri(account).contains("secret=JBSWY3DPEHPK3PXP"))
+}

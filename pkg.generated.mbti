@@ -3,12 +3,17 @@ package "SundayT1998/mpeek"
 
 import {
   "SundayT1998/mpeek/core/totp/hotp",
+  "SundayT1998/mpeek/core/totp/otpauth",
 }
 
 // Values
 pub fn account_code(Account, Int64) -> String raise @hotp.OtpError
 
+pub fn account_of_uri(@otpauth.OtpAuthUri) -> Account raise @hotp.OtpError
+
 pub fn account_remaining(Account, Int64) -> Int32 raise @hotp.OtpError
+
+pub fn account_uri(Account) -> String
 
 pub async fn add_account(FileStore, String, Account) -> Unit raise ConfigError
 

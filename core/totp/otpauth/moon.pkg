@@ -1,0 +1,7 @@
+// otpauth:// URI parsing and generation for TOTP.
+
+import {
+  "SundayT1998/mpeek/core/totp/base32",
+  "SundayT1998/mpeek/core/totp/hotp",
+  "moonbitlang/core/encoding/utf8",
+}
