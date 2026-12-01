@@ -1,0 +1,39 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "SundayT1998/mpeek/core/totp/otpauth"
+
+import {
+  "SundayT1998/mpeek/core/totp/hotp",
+}
+
+// Values
+pub fn algorithm_label(@hotp.Algorithm) -> String
+
+pub fn parse(String) -> OtpAuthUri raise OtpAuthError
+
+pub fn to_string(OtpAuthUri) -> String
+
+// Errors
+pub(all) suberror OtpAuthError {
+  NotOtpAuth
+  UnsupportedType(String)
+  InvalidLabel
+  MissingSecret
+  InvalidSecret(Int32)
+  InvalidDigits(Int32)
+  InvalidPeriod(Int32)
+  UnknownAlgorithm(String)
+  DuplicateParameter(String)
+  InvalidEncoding
+}
+
+// Types and methods
+pub(all) struct OtpAuthUri {
+  issuer : String
+  account_name : String
+  secret : String
+  config : @hotp.OtpConfig
+}
+
+// Type aliases
+
+// Traits

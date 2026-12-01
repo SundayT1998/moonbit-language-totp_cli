@@ -90,14 +90,16 @@ cmd/main/main.mbt        入口：读时钟、拿参数、写 stdout/stderr、�
 cmd/main/cli.mbt         命令表与参数解析（纯函数，不碰终端）
 cmd/main/store.mbt       唯一碰磁盘的地方：把 @fs 包成库要的 FileStore
 mpeek.mbt                库代码：账户模型、配置读写、渲染、参数解析
-core/totp/               自研 TOTP 库（base32 / sha1 / sha256 / sha512 / hmac / hotp / totp）
+core/totp/               自研 TOTP 库（base32 / sha1 / sha256 / sha512 / hmac / hotp / totp / otpauth）
 mpeek_test.mbt           黑盒测试（面向公开 API）
 mpeek_wbtest.mbt         白盒测试（面向内部不变量）
 ```
 
 依赖方向单向：`cmd/main → mpeek → core/totp`；核心逻辑不依赖终端 I/O，可独立测试。库不 import 任何平台包——文件读写由 `FileStore` 注入，所以库本身也能编到 `wasm` 目标，测试则用内存 map 跑完整条账户流程。
 
-`core/totp` 是自己写的 TOTP 实现，不引第三方 OTP 依赖：原语层（Base32 / SHA-1 / SHA-256 / SHA-512 / HMAC）与 OTP 层（HOTP / TOTP）分开成包，时间只从 `now_ms` 注入，所以 RFC 4226 / RFC 6238 的测试向量可以直接断言。三套摘要都带增量 hasher，HMAC 不必为了拼 `ipad || message` 而复制整条消息。设计见 `docs/totp-design.md`。
+`core/totp` 是自己写的 TOTP 实现，不引第三方 OTP 依赖：原语层（Base32 / SHA-1 / SHA-256 / SHA-512 / HMAC）与 OTP 层（HOTP / TOTP）分开成包，时间只从 `now_ms` 注入，所以 RFC 4226 / RFC 6238 的测试向量可以直接断言。三套摘要都带增量 hasher，HMAC 不必为了拼 `ipad || message` 而复制整条消息。
+
+`core/totp/otpauth` 把 `otpauth://totp/...` 解析成 `OtpAuthUri`（含 `OtpConfig` 与 Base32 密钥），也能把一个账户序列化回 URI。它是叶子包，只依赖 `base32`；HOTP 类型的 URI 明确报 `UnsupportedType` 而不是当 TOTP 算，错误信息只带密钥长度、不带密钥原文。设计见 `docs/totp-design.md`。
 
 ## 已知限制
 

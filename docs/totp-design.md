@@ -1,6 +1,6 @@
 # 自研 TOTP 库设计与规划（totp 包）
 
-- 状态：M0~M5 已落地（SHA-1 / SHA-256 / SHA-512 + HMAC 泛化 + HOTP + TOTP），M6 / M7 待做
+- 状态：M0~M5 与 `otpauth` 已落地（SHA-1 / SHA-256 / SHA-512 + HMAC 泛化 + HOTP + TOTP + URI 解析），M6 / M7 待做
 - 关联：#2 分析规划实现
 - 目标读者：mpeek 实现者、后续维护者、申报书技术路线读者
 - 适用版本：mpeek v0.2.0 起
@@ -56,10 +56,12 @@ core/totp/            库根目录（不是独立 moon.mod，归属 mpeek 模块
 - base32/             RFC 4648 Base32 编解码，无依赖
 - hotp/               RFC 4226 HOTP + OtpConfig / OtpError，依赖 hmac
 - totp/               RFC 6238 TOTP，依赖 hotp
-- otpauth/            otpauth:// URI 解析与生成（v1.1），依赖 base32
+- otpauth/            otpauth:// URI 解析与生成，依赖 base32 + hotp（复用 OtpConfig / 6~9 位口径）
 ```
 
-依赖方向严格单向，`totp → hotp → hmac → sha*`，`base32` 与其余包互不依赖，可在同一层并行开发。原语包不 import 上层，保证原语层可以独立发版。
+依赖方向严格单向，`totp → hotp → hmac → sha*`，`base32` 与其余包互不依赖，可在同一层并行开发。原语包不 import 上层，保证原语层可以独立发版。`otpauth` 是叶子包，**只允许** `otpauth → base32` / `otpauth → hotp`，禁止反向（#6 结论）。
+
+版本口径只有一条线：本库跟随 mpeek 的 `v0.2.0`，本文档不再出现第二套序号。早先草稿里把 `otpauth` 标成「v1.1」的写法已删除，`otpauth` 就属于 v0.2 的交付内容。
 
 包名与文件布局遵循项目约定：每个目录一个 `moon.pkg`，`xxx_test.mbt` 黑盒测试、`xxx_wbtest.mbt` 白盒测试，弃用 API 集中在 `deprecated.mbt`。
 
@@ -137,7 +139,40 @@ pub fn verify(totp_code : String, secret : Bytes, now_ms : Int64, config : OtpCo
 - **`verify` 返回 `Int`（命中的步偏移）。** 上层要做「首次命中才允许提交」或者窗口告警都有信息可用；只返回 `Bool` 会把决策能力吃掉。
 - **`OtpConfig` 用 `struct` 而非多参数裸传。** mpeek 与未来的 otpauth 解析共享同一份配置，参数膨胀时不需要改所有签名。构造时校验一次，之后各函数不再重复校验。
 
-### 4.3 错误类型
+### 4.3 `otpauth://` 层
+
+```text
+pub(all) struct OtpAuthUri {
+  issuer : String          // query 的 issuer 优先，其次取 label 里 `:` 之前的部分
+  account_name : String    // label 里 `:` 之后的部分，必填
+  secret : String          // 原样保留的 Base32 文本（填充、大小写都不改写）
+  config : OtpConfig       // digits / period / algorithm，缺省 6 / 30 / SHA-1
+}
+
+pub fn parse(text : String) -> OtpAuthUri raise OtpAuthError
+pub fn to_string(uri : OtpAuthUri) -> String
+pub fn algorithm_label(algorithm : Algorithm) -> String   // SHA1 / SHA256 / SHA512
+```
+
+解析口径逐条定死（#6 的验收要求）：
+
+| 情形 | 决策 |
+| --- | --- |
+| `type` 非 `totp`（含 `hotp`） | `UnsupportedType`，明确报错而不静默当 TOTP |
+| `secret` 缺失或为空 | `MissingSecret` |
+| `secret` 的 Base32 填充被省略 | 接受，交给 `base32.decode` 的宽松模式 |
+| `secret` 非法 | `InvalidSecret(length)`，**只带长度，不带密钥原文** |
+| `issuer` label 与 query 双写冲突 | query 优先 |
+| label 里只有 unescaped `:` 才分隔 issuer；`a%3Ab` 是含冒号的账户名 | 按此拆分 |
+| `algorithm` 大小写、`SHA-1` / `sha_1` 写法 | 折成同一值；无法识别则 `UnknownAlgorithm` |
+| `digits` 缺省 6，越界（<6 或 >9）或非数字 | `InvalidDigits` |
+| `period` 缺省 30，越界（<1 或 >86400）或非数字 | `InvalidPeriod` |
+| 同一参数出现两次 | `DuplicateParameter` |
+| `%` 转义残缺或UTF-8 解不开 | `InvalidEncoding` |
+
+生成侧 `to_string` 把 `digits` / `period` / `algorithm` **全部写出来**，不依赖对端默认值；`secret` 重新编码成大写无填充。二维码导出不在本版范围内。
+
+### 4.4 错误类型
 
 ```text
 pub suberror Base32Error {
@@ -150,6 +185,19 @@ pub suberror OtpError {
   InvalidDigits(Int)       // 不在 6..=9
   InvalidPeriod(Int)       // <= 0
   NegativeTime(Int64)      // now_ms < 0
+}
+
+pub suberror OtpAuthError {
+  NotOtpAuth               // 不以 otpauth:// 开头
+  UnsupportedType(String)  // 类型不是 totp
+  InvalidLabel             // label 缺失或分隔符某一侧为空
+  MissingSecret
+  InvalidSecret(Int)       // 只带长度
+  InvalidDigits(Int)
+  InvalidPeriod(Int)
+  UnknownAlgorithm(String)
+  DuplicateParameter(String)
+  InvalidEncoding
 }
 ```
 
@@ -213,7 +261,18 @@ pub suberror OtpError {
 - `digits` 6/7/8/9 各跑一遍向量，验证补零（含结果首字节为 0 的场景）。
 - 非法输入：负时间、`period <= 0`、`digits` 越界、空密钥、非法 Base32。
 
-### 7.3 端到端（`*_test.mbt`）
+### 7.3 `otpauth` 层（黑盒 + 白盒）
+
+- 解析成功的基线：issuer / label / secret / 缺省 `digits=6` / `period=30` / `SHA1`
+- `secret` 填充缺失（`MY======` 与 `MY`）、大小写混写
+- `issuer` 单写 label、单写 query、双写冲突（query 胜）
+- label 里 `%3A` 与 `:` 的区分、非 ASCII issuer 的百分号编码往返
+- `algorithm` 的 `SHA1` / `sha1` / `Sha-1` / `SHA_1` 四种写法折成同值
+- `digits` 6~9 全档，`period` 1 / 60 / 86400 边界
+- 非法：缺 secret、非 Base32、非 `totp` 类型、缺 label、参数越界、重复参数、残缺转义
+- 生成侧：与解析互逆、`issuer` 为空时 label 不带冒号
+
+### 7.4 端到端（`*_test.mbt`）
 
 - 与 `cmd/main` 解耦的集成用例：给定固定 `now_ms` 与 `otpauth://` 风格的输入，断言输出字符串与 JSON 字段。
 - 快照测试（`moon test --update`）只用于「渲染层」输出，算法断言一律用 `assert_eq`，避免快照掩盖回归。
@@ -234,7 +293,9 @@ pub suberror OtpError {
 | M5（1.5 天） | `sha256` / `sha512` + HMAC 泛化 | RFC 4231、RFC 6238 SHA-256/512 全绿 ✅ |
 | M6（1 天） | 错误类型收口、`verify`、文档与 `.mbti` 整理 | `moon doc` 可读，覆盖率达标 |
 | M7（1 天） | mpeek 切换到本地包、删掉对 `moon_otp` 的引用 | `mpeek` 端到端行为不变 |
-| M8（可选，1~2 天） | `otpauth` 解析、`moon publish` | 模块可被 `moon add` 拉取 |
+| M8（可选，1~2 天） | `moon publish` | 模块可被 `moon add` 拉取 |
+
+`otpauth`（原 M8 的一部分）已按 #6 结论提前到 v0.2 交付：作为 M5~M7 之后的独立小包，不阻塞主线。
 
 总计约 10~12 个工作日（单人），其中 M1~M5 是主体，可并行化到两人各做一半（一人 SHA、一人 Base32+HOTP/TOTP 骨架，M2 汇合）。
 
@@ -264,5 +325,6 @@ pub suberror OtpError {
 - [ ] `moon coverage analyze` 核心包 ≥ 90%
 - [ ] `moon info` 后 `.mbti` 公开接口与本文档第 4 节一致
 - [ ] 每个公开函数有文档注释与一段可运行示例
+- [x] `otpauth` 解析与生成通过第 7.3 节全部用例（#6）
 - [ ] mpeek 端到端行为无回归（列表、单账户、`--json`、退出码）
 - [ ] README 增加「自研 TOTP 库」章节，说明差异点与不用现成库的理由
